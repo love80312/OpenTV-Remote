@@ -21,12 +21,6 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK (API 34)
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 34
-          build-tools: 34.0.0
-
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
@@ -37,8 +31,7 @@ jobs:
           mkdir -p build/test-apk
           cp android/app/build/outputs/apk/debug/app-debug.apk build/test-apk/opentv-remote-debug.apk
 
-      - name: Upload Test APK Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: opentv-remote-test-apk
           path: build/test-apk/
