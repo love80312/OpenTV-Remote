@@ -15,11 +15,21 @@ import com.luma.remote.R
 
 @Composable internal fun LanguageDialog(dismiss:()->Unit) {
     val strings=LocalContext.current.resources
-    val selected=AppCompatDelegate.getApplicationLocales()[0]?.language.orEmpty()
+    val currentLocale=AppCompatDelegate.getApplicationLocales()[0]
+    val selected=when {
+        currentLocale==null -> ""
+        currentLocale.language=="zh" -> "zh-TW"
+        else -> currentLocale.language
+    }
     AlertDialog(containerColor=Panel,onDismissRequest=dismiss,
         title={Text(strings.getString(R.string.ui_language))},
         text={Column {
-            listOf("" to strings.getString(R.string.ui_language_system),"en" to "English","ru" to "Русский").forEach { (code,title) ->
+            listOf(
+                "" to strings.getString(R.string.ui_language_system),
+                "en" to "English",
+                "ru" to "Русский",
+                "zh-TW" to "正體中文"
+            ).forEach { (code,title) ->
                 fun choose() {
                     dismiss()
                     AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(code))
