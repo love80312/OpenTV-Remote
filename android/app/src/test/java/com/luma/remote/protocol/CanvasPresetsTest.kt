@@ -30,7 +30,8 @@ class CanvasPresetsTest {
             val caps=Capabilities(Command.entries.filter { it.androidKey in codes }.toSet(),profile.getBoolean("text"),profile.getBoolean("pointer"),profile.getBoolean("apps"),profile.getBoolean("scroll"))
             assertEquals("Every fixture command must map exactly",codes,caps.commands.map { it.androidKey }.toSet())
             assertEquals(codes.size,caps.commands.size)
-            if(profile.getString("id")=="android622")assertEquals(AndroidTvProtocol.capabilities(622),caps)
+            // Voice is Android TV-specific and is intentionally outside the shared canvas fixture contract.
+            if(profile.getString("id")=="android622")assertEquals(AndroidTvProtocol.capabilities(622).copy(voice=false),caps)
             for(count in 0..2)for(hand in HandPreference.entries)for(index in 0 until definitions.length()) {
                 val definition=definitions.getJSONObject(index)
                 val template=CanvasTemplate.valueOf(definition.getString("android"))
