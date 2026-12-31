@@ -24,9 +24,13 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Android debug APK
+      - name: Run Android unit tests
         run: |
           chmod +x ./android/gradlew
+          ./android/gradlew -p android testDebugUnitTest
+
+      - name: Build Android debug APK
+        run: |
           ./android/gradlew -p android assembleDebug
           mkdir -p build/test-apk
           cp android/app/build/outputs/apk/debug/app-debug.apk build/test-apk/opentv-remote-debug.apk
