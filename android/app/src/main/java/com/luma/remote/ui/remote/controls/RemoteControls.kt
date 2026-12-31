@@ -100,7 +100,7 @@ import kotlinx.coroutines.launch
         }
 
         Surface(
-            modifier.semantics {
+            modifier=modifier.semantics {
                 role=Role.Button
                 contentDescription=strings.getString(R.string.ui_power)
                 onClick {
@@ -108,6 +108,18 @@ import kotlinx.coroutines.launch
                     vm.send(Command.POWER)
                     true
                 }
+            }.onKeyEvent { event ->
+                if(event.key in setOf(Key.Enter,Key.NumPadEnter,Key.DirectionCenter,Key.Spacebar)) {
+                    when(event.type) {
+                        KeyEventType.KeyDown -> if(event.nativeKeyEvent.repeatCount==0) {
+                            feedback()
+                            vm.startHold(token,Command.POWER)
+                        }
+                        KeyEventType.KeyUp -> vm.stopHold(token)
+                        else -> Unit
+                    }
+                    true
+                } else false
             }.onFocusChanged {
                 if(!it.isFocused)vm.stopHold(token)
             }.focusable().pointerInput(vm,token) {
@@ -121,12 +133,13 @@ import kotlinx.coroutines.launch
                             longPressStarted=true
                             vm.startHold(token,Command.POWER)
                         }
-                        val released=pressScope.tryAwaitRelease()
-                        timer.cancel()
-                        if(longPressStarted) {
-                            vm.stopHold(token)
-                        } else if(released) {
-                            vm.send(Command.POWER)
+                        try {
+                            val released=pressScope.tryAwaitRelease()
+                            if(released && !longPressStarted)vm.send(Command.POWER)
+                        } finally {
+                            // Release the native DOWN even when the pointer coroutine is cancelled.
+                            timer.cancel()
+                            if(longPressStarted)vm.stopHold(token)
                         }
                     }
                 })
