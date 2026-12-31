@@ -2,4 +2,5 @@
     <string name="ui_voice">語音搜尋</string>
     <string name="ui_stop_voice">停止語音搜尋</string>
     <string name="ui_voice_permission_denied">即時電視語音搜尋需要麥克風權限。</string>
+    <string name="status_voice_session_timeout">電視未回應語音啟動要求。請確認電視上的 Android TV Remote Service 正常運作，然後重試。</string>
 </resources>

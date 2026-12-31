@@ -175,6 +175,12 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
                     if(!voiceAllowed(generation,p))throw CancellationException("Voice session no longer active")
                     p.sendVoiceChunk(session!!,samples)
                 }
+            } catch(e:TimeoutCancellationException) {
+                // A TV voice-session timeout is an actual protocol failure, not a user stop.
+                // Report it instead of silently treating it as ordinary coroutine cancellation.
+                if(generation==voiceGeneration && foreground) {
+                    notice.value=strings.getString(R.string.status_voice_session_timeout)
+                }
             } catch(e:CancellationException) {
                 throw e
             } catch(_:Exception) {
@@ -308,7 +314,7 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
     fun pause() { foreground=false;stopVoice();setupProvider?.disconnect(); holds.stop();stopMotion(); while(commands.tryReceive().isSuccess) { }; retry?.cancel(); connection?.cancel(); observation?.cancel(); provider?.disconnect(); remote.value=RemoteState(Phase.DISCONNECTED,"Connection paused while OpenTV-Remote is in the background",messageRes=R.string.status_connection_paused_while_opentv_remote_is_in_the_background); discovery.stop() }
     fun resume() { foreground=true;
         setupProvider?.let { setup ->
-            runCatching { setup.resumePairing() }.onFailure { bluetoothSetup.value=RemoteState(Phase.ERROR,"Could not restore phone HID. Check Nearby devices permission, then retry setup.",messageRes=R.string.status_could_not_restore_phone_hid_check_nearby_devices_permission_then) }
+            runCatching { setup.resumePairing() }.onFailure { bluetoothSetup.value=RemoteState(Phase.ERROR,"Could not restore phone HID. Check Nearby devices permission, then retry.",messageRes=R.string.status_could_not_restore_phone_hid_check_nearby_devices_permission_then) }
             return
         }
         if(selected.value!=null && remote.value.phase==Phase.DISCONNECTED)reconnect() }

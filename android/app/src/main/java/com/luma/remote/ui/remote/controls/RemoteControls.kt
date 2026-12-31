@@ -35,6 +35,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.luma.remote.RemoteViewModel
 import com.luma.remote.protocol.*
 import com.luma.remote.ui.*
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable internal fun RepeatingKey(vm:RemoteViewModel,command:Command,modifier:Modifier,shape:Shape=CircleShape,prominent:Boolean=false,content:@Composable ()->Unit) {
     val strings=LocalContext.current.resources
@@ -66,16 +69,78 @@ import com.luma.remote.ui.*
     },shape=shape,color=if(prominent)Accent else Panel,contentColor=if(prominent)Ink else MaterialTheme.colorScheme.onSurface) { Box(contentAlignment=Alignment.Center) { content() } }
 }
 
-
+/**
+ * Power has distinct short and held-key protocol events:
+ * - a quick tap sends SHORT;
+ * - a press held for the long-press threshold sends DOWN;
+ * - releasing a held press sends UP.
+ *
+ * The threshold prevents ordinary taps from being misreported as a DOWN/UP long press.
+ */
 @Composable internal fun PowerButton(vm:RemoteViewModel,modifier:Modifier=Modifier) {
     val strings=LocalContext.current.resources
     val haptic=LocalHapticFeedback.current
+    val lifecycle=LocalLifecycleOwner.current
+    val token=remember { Any() }
+
+    fun feedback() {
+        if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
     if(vm.supportsNativeHold(Command.POWER)) {
-        RepeatingKey(vm,Command.POWER,modifier,CircleShape) {
-            Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power),Modifier.size(22.dp))
+        DisposableEffect(vm,lifecycle) {
+            val observer=LifecycleEventObserver { _,event ->
+                if(event==Lifecycle.Event.ON_PAUSE)vm.stopHold(token)
+            }
+            lifecycle.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycle.lifecycle.removeObserver(observer)
+                vm.stopHold(token)
+            }
+        }
+
+        Surface(
+            modifier.semantics {
+                role=Role.Button
+                contentDescription=strings.getString(R.string.ui_power)
+                onClick {
+                    feedback()
+                    vm.send(Command.POWER)
+                    true
+                }
+            }.onFocusChanged {
+                if(!it.isFocused)vm.stopHold(token)
+            }.focusable().pointerInput(vm,token) {
+                detectTapGestures(onPress={
+                    feedback()
+                    val pressScope=this
+                    coroutineScope {
+                        var longPressStarted=false
+                        val timer=launch {
+                            delay(500)
+                            longPressStarted=true
+                            vm.startHold(token,Command.POWER)
+                        }
+                        val released=pressScope.tryAwaitRelease()
+                        timer.cancel()
+                        if(longPressStarted) {
+                            vm.stopHold(token)
+                        } else if(released) {
+                            vm.send(Command.POWER)
+                        }
+                    }
+                })
+            },
+            shape=CircleShape,
+            color=Panel,
+            contentColor=MaterialTheme.colorScheme.onSurface
+        ) {
+            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+                Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power),Modifier.size(22.dp))
+            }
         }
     } else {
-        FilledTonalIconButton(onClick={if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove);vm.send(Command.POWER)},modifier=modifier) {
+        FilledTonalIconButton(onClick={feedback();vm.send(Command.POWER)},modifier=modifier) {
             Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power))
         }
     }
