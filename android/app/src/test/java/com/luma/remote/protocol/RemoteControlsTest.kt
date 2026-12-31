@@ -4,12 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RemoteControlsTest {
-    @Test fun okNativeHoldUsesOneDownAndReleaseInsteadOfShortPresses() {
-        assertEquals(setOf(Command.UP,Command.DOWN,Command.LEFT,Command.RIGHT,Command.OK),AndroidTvProtocol.heldCommands)
-        val down=Wire.parse(AndroidTvProtocol.key(Command.OK,KeyDirection.DOWN)).nested(10)
-        val up=Wire.parse(AndroidTvProtocol.key(Command.OK,KeyDirection.UP)).nested(10)
-        assertEquals(23,down.num(1));assertEquals(1,down.num(2))
-        assertEquals(23,up.num(1));assertEquals(2,up.num(2))
+    @Test fun okAndPowerNativeHoldUseOneDownAndReleaseInsteadOfShortPresses() {
+        assertEquals(setOf(Command.UP,Command.DOWN,Command.LEFT,Command.RIGHT,Command.OK,Command.POWER),AndroidTvProtocol.heldCommands)
+        for(command in listOf(Command.OK,Command.POWER)) {
+            val down=Wire.parse(AndroidTvProtocol.key(command,KeyDirection.DOWN)).nested(10)
+            val up=Wire.parse(AndroidTvProtocol.key(command,KeyDirection.UP)).nested(10)
+            assertEquals(command.androidKey,down.num(1));assertEquals(1,down.num(2))
+            assertEquals(command.androidKey,up.num(1));assertEquals(2,up.num(2))
+        }
     }
     @Test fun existingNavigationEncodingRemainsCompatible() {
         assertArrayEquals(byteArrayOf(0x52,4,8,23,16,3),AndroidTvProtocol.key(Command.OK))
@@ -25,14 +27,40 @@ class RemoteControlsTest {
         assertEquals(284,Wire.parse(AndroidTvProtocol.key(Command.APPS)).nested(10).num(1))
         assertEquals(166,Wire.parse(AndroidTvProtocol.key(Command.CHANNEL_UP)).nested(10).num(1))
     }
-    @Test fun featureNegotiationDoesNotExposePowerVolumeOrLinksWithoutFlags() {
+    @Test fun featureNegotiationDoesNotExposeUnsupportedFeatures() {
         val keysOnly=AndroidTvProtocol.capabilities(2)
         assertTrue(keysOnly.commands.containsAll(AndroidTvProtocol.digits))
         assertFalse(Command.POWER in keysOnly.commands);assertFalse(Command.VOLUME_UP in keysOnly.commands)
-        assertFalse(keysOnly.apps);assertFalse(keysOnly.text)
+        assertFalse(keysOnly.apps);assertFalse(keysOnly.text);assertFalse(keysOnly.voice)
         assertTrue(AndroidTvProtocol.capabilities(0).commands.isEmpty())
-        val all=AndroidTvProtocol.capabilities(2 or 4 or 32 or 64 or 512)
-        assertTrue(all.text && all.apps);assertTrue(Command.POWER in all.commands && Command.MUTE in all.commands)
+        val voiceOnly=AndroidTvProtocol.capabilities(2 or 8)
+        assertTrue(voiceOnly.voice);assertFalse(Command.POWER in voiceOnly.commands)
+        val all=AndroidTvProtocol.capabilities(2 or 4 or 8 or 32 or 64 or 512)
+        assertTrue(all.text && all.apps && all.voice);assertTrue(Command.POWER in all.commands && Command.MUTE in all.commands)
+    }
+    @Test fun voiceUsesSearchBeginPayloadAndEndMessages() {
+        val search=Wire.parse(AndroidTvProtocol.voiceSearch()).single()
+        assertEquals(10,search.number)
+        assertEquals(84,Wire.parse(search.bytes!!).single { it.number==1 }.numberValue.toInt())
+        assertEquals(3,Wire.parse(search.bytes!!).single { it.number==2 }.numberValue.toInt())
+        val begin=Wire.parse(AndroidTvProtocol.voiceBegin(123)).single()
+        assertEquals(30,begin.number);assertEquals(123,Wire.parse(begin.bytes!!).num(1))
+        val payload=Wire.parse(AndroidTvProtocol.voicePayload(123,ByteArray(9000){7}).single()).single()
+        assertEquals(31,payload.number)
+        val body=Wire.parse(payload.bytes!!)
+        assertEquals(123,body.num(1));assertEquals(9000,body.single { it.number==2 }.bytes!!.size)
+        val end=Wire.parse(AndroidTvProtocol.voiceEnd(123)).single()
+        assertEquals(32,end.number);assertEquals(123,Wire.parse(end.bytes!!).num(1))
+    }
+    @Test fun voicePayloadIsSplitAtTwentyKiBAndSmallTailIsPaddedToEightKiB() {
+        val messages=AndroidTvProtocol.voicePayload(7,ByteArray(20*1024+5){1})
+        assertEquals(2,messages.size)
+        val first=Wire.parse(Wire.parse(messages[0]).single().bytes!!).single { it.number==2 }.bytes!!
+        val second=Wire.parse(Wire.parse(messages[1]).single().bytes!!).single { it.number==2 }.bytes!!
+        assertEquals(20*1024,first.size)
+        assertEquals(8*1024,second.size)
+        assertThrows(IllegalArgumentException::class.java) { AndroidTvProtocol.voicePayload(7,byteArrayOf()) }
+        assertThrows(IllegalArgumentException::class.java) { AndroidTvProtocol.voiceBegin(0) }
     }
     @Test fun shortcutUsesRemoteV2Field90AndPreservesUrl() {
         val message=Wire.parse(AndroidTvProtocol.app(AppShortcut.defaults.first()))

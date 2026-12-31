@@ -12,7 +12,7 @@ enum class Command(val label: String, val androidKey: Int) {
     CHANNEL_UP("Channel up",166), CHANNEL_DOWN("Channel down",167), GUIDE("Guide",172), INFO("Info",165), MENU("Menu",82), DELETE("Delete",67),
     ZERO("0",7), ONE("1",8), TWO("2",9), THREE("3",10), FOUR("4",11), FIVE("5",12), SIX("6",13), SEVEN("7",14), EIGHT("8",15), NINE("9",16)
 }
-data class Capabilities(val commands: Set<Command> = emptySet(), val text: Boolean = false, val pointer: Boolean = false, val apps: Boolean = false, val scroll: Boolean = false)
+data class Capabilities(val commands: Set<Command> = emptySet(), val text: Boolean = false, val pointer: Boolean = false, val apps: Boolean = false, val scroll: Boolean = false, val voice: Boolean = false)
 enum class Phase { DISCONNECTED, CONNECTING, PAIRING, READY, ERROR }
 data class PeerIdentity(val fingerprint:String)
 data class RemoteState(val phase: Phase = Phase.DISCONNECTED, val message: String = "Choose a TV to get started", val capabilities: Capabilities = Capabilities(), val volume: Int? = null, val keyboardRequest: TvKeyboardRequest? = null, val ime:TvImeState=TvImeState(), val identity:PeerIdentity?=null, val legacyAvailable:Boolean=false, val retryable:Boolean=true, val canResetPairing:Boolean=false, val legacyConnection:Boolean=false, @StringRes val messageRes:Int=R.string.status_choose_a_tv_to_get_started)
@@ -25,6 +25,10 @@ interface RemoteProvider {
     fun nativeHold(command:Command):Boolean = false
     suspend fun beginHold(command:Command) { error("Held keys unavailable") }
     suspend fun endHold(command:Command) {}
+    suspend fun beginVoice():Int { error("TV voice input unavailable") }
+    suspend fun sendVoiceChunk(sessionId:Int,samples:ByteArray) { error("TV voice input unavailable") }
+    suspend fun endVoice(sessionId:Int) {}
+    suspend fun cancelVoice() {}
     suspend fun launchApp(shortcut: AppShortcut) { error("App shortcuts are unavailable") }
     suspend fun text(value: String) { error("Text entry is unavailable") }
     suspend fun keyboardEdit(session:Long,value:TvImeValue,composing:Boolean,revision:Long,baseVersion:Long):Boolean = false
@@ -64,13 +68,17 @@ data class AppShortcut(val name:String,val url:String,val icon:ShortcutIcon=Shor
 }
 
 object AndroidTvProtocol {
-    val heldCommands=setOf(Command.UP,Command.DOWN,Command.LEFT,Command.RIGHT,Command.OK)
+    // POWER is a held key only on Android TV Remote v2. It is deliberately not added to pressCommands,
+    // so other providers retain their existing one-shot power behavior.
+    val heldCommands=setOf(Command.UP,Command.DOWN,Command.LEFT,Command.RIGHT,Command.OK,Command.POWER)
     val digits=listOf(Command.ZERO,Command.ONE,Command.TWO,Command.THREE,Command.FOUR,Command.FIVE,Command.SIX,Command.SEVEN,Command.EIGHT,Command.NINE)
+    const val VOICE_CHUNK_SIZE = 20 * 1024
+    const val VOICE_CHUNK_MIN_SIZE = 8 * 1024
     fun capabilities(features:Int):Capabilities {
         val commands=if(features and 2 != 0) Command.entries.toMutableSet() else mutableSetOf()
         if(features and 64 == 0)commands.removeAll(setOf(Command.VOLUME_UP,Command.VOLUME_DOWN,Command.MUTE))
         if(features and 32 == 0)commands.remove(Command.POWER)
-        return Capabilities(commands,text=features and 4 != 0,apps=features and 512 != 0)
+        return Capabilities(commands,text=features and 4 != 0,apps=features and 512 != 0,voice=features and 8 != 0)
     }
     fun keyboardRequest(message:List<Wire.Field>,id:Long):TvKeyboardRequest? {
         val show=message.firstOrNull { it.number==22 }?.bytes ?: return null
@@ -85,6 +93,23 @@ object AndroidTvProtocol {
         val edit=Wire.message(Wire.int(1,1),Wire.bytes(2,obj))
         return Wire.bytes(21,Wire.message(Wire.int(1,imeCounter),Wire.int(2,fieldCounter),Wire.bytes(3,edit)))
     }
-    fun key(command:Command,direction:KeyDirection=KeyDirection.SHORT)=Wire.bytes(10,Wire.message(Wire.int(1,command.androidKey),Wire.int(2,direction.wire)))
+    fun key(command:Command,direction:KeyDirection=KeyDirection.SHORT)=keyCode(command.androidKey,direction)
+    fun keyCode(androidKey:Int,direction:KeyDirection=KeyDirection.SHORT)=Wire.bytes(10,Wire.message(Wire.int(1,androidKey),Wire.int(2,direction.wire)))
+    fun voiceSearch()=keyCode(84,KeyDirection.SHORT)
+    fun voiceBegin(sessionId:Int):ByteArray { require(sessionId>0);return Wire.bytes(30,Wire.int(1,sessionId)) }
+    fun voicePayload(sessionId:Int,samples:ByteArray):List<ByteArray> {
+        require(sessionId>0 && samples.isNotEmpty())
+        val result=ArrayList<ByteArray>((samples.size+VOICE_CHUNK_SIZE-1)/VOICE_CHUNK_SIZE)
+        var offset=0
+        while(offset<samples.size) {
+            val count=minOf(VOICE_CHUNK_SIZE,samples.size-offset)
+            val piece=samples.copyOfRange(offset,offset+count)
+            val normalized=if(piece.size<VOICE_CHUNK_MIN_SIZE)piece.copyOf(VOICE_CHUNK_MIN_SIZE) else piece
+            result+=Wire.bytes(31,Wire.message(Wire.int(1,sessionId),Wire.bytes(2,normalized)))
+            offset+=count
+        }
+        return result
+    }
+    fun voiceEnd(sessionId:Int):ByteArray { require(sessionId>0);return Wire.bytes(32,Wire.int(1,sessionId)) }
     fun app(shortcut:AppShortcut):ByteArray { require(shortcut.isValid()); return Wire.bytes(90,Wire.string(1,shortcut.launchUri())) }
 }

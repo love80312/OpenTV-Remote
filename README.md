@@ -121,7 +121,7 @@ Resizing automatically pushes colliding controls downward, including cascades. G
 
 The canvas keeps targets at least 48dp and automatically uses available row height; larger canvases/narrow windows scroll. Normal long presses continue repeating commands, so editing is entered explicitly through Tune. While editing, all preview controls are inactive and cannot accidentally send TV commands. Power and recovery/navigation menus stay reachable outside the canvas.
 
-**Motion remote** in the overflow menu uses the phone gyroscope only while held. Pointer mode requires an actual pointer-capable TV connection (LG SSAP or Bluetooth HID mouse mode). Android TV offers the explicit Arrows alternative: phone movement sends navigation keys, not a mouse cursor. Gravity/accelerometer posture projection supports flat or upright use; sampling is 50 Hz. No camera, microphone or high-rate sensor permission is used. Motion stops on release, closing the panel, app pause, switching TVs or connection/capability loss. Relative pointing and sensitivity still require physical-phone/TV testing; Android TV Wi-Fi remains a key-only transport. A separate Bluetooth HID mouse connection can provide real pointing if both devices and the TV app accept it.
+**Motion remote** in the overflow menu uses the phone gyroscope only while held. Pointer mode requires an actual pointer-capable TV connection (LG SSAP or Bluetooth HID mouse mode). Android TV offers the explicit Arrows alternative: phone movement sends navigation keys, not a mouse cursor. Gravity/accelerometer posture projection supports flat or upright use; sampling is 50 Hz. The motion remote itself does not use camera, microphone or high-rate sensor permissions. Optional Android TV voice search requests microphone permission only after the user explicitly activates it. Motion stops on release, closing the panel, app pause, switching TVs or connection/capability loss. Relative pointing and sensitivity still require physical-phone/TV testing; Android TV Wi-Fi remains a key-only transport. A separate Bluetooth HID mouse connection can provide real pointing if both devices and the TV app accept it.
 
 ## Appearance
 
@@ -193,7 +193,7 @@ Paths below are relative to `android/app/src/main/java/com/luma/remote/`.
 - `RemoteViewModel.kt`: selected device, command serialization, foreground/network transitions and saved TVs.
 - `ui/OpenTVApp.kt`, `ui/remote/RemoteScreen.kt`: compact Compose onboarding, remote/keypad/shortcuts, pairing, discovery and connection recovery.
 
-No account, telemetry SDK, microphone access, TV Accessibility service or ADB-based TV control is included. See [research and dependency notes](docs/RESEARCH.md).
+No account, telemetry SDK, TV Accessibility service or ADB-based TV control is included. Android TV voice search is optional: the app requests microphone permission only after the user activates the voice control, streams microphone audio directly to the negotiated TV voice service, does not run speech recognition, and does not save audio to a local file. See [research and dependency notes](docs/RESEARCH.md).
 
 ## Interface review
 

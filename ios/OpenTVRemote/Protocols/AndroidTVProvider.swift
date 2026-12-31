@@ -155,7 +155,9 @@ import Security
     try await socket.send(Wire.key(command))
   }
   func nativeHold(_ command: RemoteCommand) -> Bool {
-    command.androidNativeHold
+    // Android TV Remote v2 preserves the physical key lifetime for POWER; other providers
+    // keep their own default single-action behavior.
+    command.androidNativeHold || command == .power
   }
   func beginHold(_ command: RemoteCommand) async throws {
     guard nativeHold(command), features & 2 != 0, let socket else {

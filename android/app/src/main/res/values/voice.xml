@@ -1,0 +1,5 @@
+<resources>
+    <string name="ui_voice">Voice search</string>
+    <string name="ui_stop_voice">Stop voice search</string>
+    <string name="ui_voice_permission_denied">Microphone permission is required for live TV voice search.</string>
+</resources>

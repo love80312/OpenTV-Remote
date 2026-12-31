@@ -100,10 +100,8 @@ private val controlHeight:Dp @Composable get()=controlTarget+8.dp
                         DropdownMenuItem(text={Text(strings.getString(R.string.ui_about_settings))},leadingIcon={Icon(Icons.Outlined.Info,null)},onClick={menu=false;onInfo()})
                     }
                 }
-                if(Command.POWER in caps.commands) {
-                    val haptic=LocalHapticFeedback.current
-                    FilledTonalIconButton(onClick={if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove);vm.send(Command.POWER)},modifier=Modifier.size(48.dp)) { Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power)) }
-                }
+                if(caps.voice)VoiceRemoteButton(vm)
+                if(Command.POWER in caps.commands)PowerButton(vm,Modifier.size(48.dp))
             } else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text(tv.name,Modifier.weight(1f),fontSize=19.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 IconButton(onClick={vm.page.value=1}) { Icon(Icons.Outlined.SwapHoriz,strings.getString(R.string.ui_switch_tv),tint=Muted) }

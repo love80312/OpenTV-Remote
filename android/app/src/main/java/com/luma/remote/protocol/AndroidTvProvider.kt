@@ -9,27 +9,30 @@ import kotlinx.coroutines.flow.first
 import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.security.Principal
-import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
 import javax.net.ssl.*
 
 class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
     override val state = MutableStateFlow(RemoteState())
-    private var socket: SSLSocket? = null
+    @Volatile private var socket: SSLSocket? = null
     private var pairingSocket: SSLSocket? = null
     @Volatile private var heldKey:Command?=null
     private var device: TvDevice? = null
     private val scope = CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var reader: Job? = null
     companion object { private val keyboardIds=java.util.concurrent.atomic.AtomicLong() }
-    private var features = 0
+    @Volatile private var features = 0
     private val ime=AndroidImeSession()
     private val imeLock=Any()
     private val imeFence=ImeSessionFence()
     @Volatile private var imeConnection=0L
     private var imeDeadline:Job?=null
     private val sendLock = Any()
+    private val voiceLock = Any()
+    private var voiceBeginWaiter:CompletableDeferred<Int>?=null
+    @Volatile private var voiceSession:Int?=null
+
     private fun fingerprint(cert: X509Certificate) = MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
     private fun tls(tv: TvDevice, port: Int, pairing: Boolean): SSLSocket {
         val identity = vault.identity()
@@ -37,7 +40,7 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
             override fun getClientAliases(k: String?,i: Array<out Principal>?) = arrayOf("luma")
             override fun chooseClientAlias(k: Array<out String>?,i: Array<out Principal>?,s: java.net.Socket?) = "luma"
             override fun getServerAliases(k: String?,i: Array<out Principal>?) : Array<String>? = null
-            override fun chooseServerAlias(k: String?,i: Array<out Principal>?,s: java.net.Socket?): String? = null
+            override fun chooseServerAlias(k: Array<out String>?,i: Array<out Principal>?,s: java.net.Socket?): String? = null
             override fun getCertificateChain(alias: String?) = arrayOf(identity.certificate as X509Certificate)
             override fun getPrivateKey(alias: String?) = identity.privateKey
         }
@@ -101,13 +104,17 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
                     if(imeFence.currentConnection()!=g)return@launch
                     when {
                         msg.any { it.number==1 } -> {
-                            features=msg.nested(1).num(1) and (1 or 2 or 4 or 32 or 64 or 512)
+                            features=msg.nested(1).num(1) and (1 or 2 or 4 or 8 or 32 or 64 or 512)
                             check(features and 2 != 0) { "Keys unavailable" }
                             val info=Wire.message(Wire.int(3,1),Wire.string(4,"1"),Wire.string(5,com.luma.remote.BuildConfig.APPLICATION_ID),Wire.string(6,com.luma.remote.BuildConfig.VERSION_NAME))
                             send(Wire.bytes(1,Wire.message(Wire.int(1,features),Wire.bytes(2,info))))
                         }
                         msg.any { it.number==2 } -> send(Wire.bytes(2,Wire.int(1,features)))
                         msg.any { it.number==8 } -> send(Wire.bytes(9,Wire.int(1,msg.nested(8).num(1))))
+                        msg.any { it.number==30 } -> {
+                            val session=msg.nested(30).num(1)
+                            if(session>0) synchronized(voiceLock) { voiceBeginWaiter?.complete(session) }
+                        }
                         msg.any { it.number in 20..22 } -> {
                             if(features and 4 != 0) {
                                 val outbound=synchronized(imeLock) {
@@ -151,6 +158,57 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
         val s=socket ?: return
         withContext(Dispatchers.IO) { synchronized(sendLock) { Wire.write(s.outputStream,AndroidTvProtocol.key(command,KeyDirection.UP)) } }
     }
+
+    override suspend fun beginVoice():Int=withContext(Dispatchers.IO) {
+        check(state.value.phase==Phase.READY && features and 8 != 0 && state.value.capabilities.voice) { "TV voice input is unavailable" }
+        val waiter=CompletableDeferred<Int>()
+        synchronized(voiceLock) {
+            check(voiceBeginWaiter==null && voiceSession==null) { "A voice session is already active" }
+            voiceBeginWaiter=waiter
+        }
+        try {
+            send(AndroidTvProtocol.voiceSearch())
+            val session=withTimeout(2_000) { waiter.await() }
+            check(session>0) { "TV returned an invalid voice session" }
+            synchronized(voiceLock) {
+                check(imeFence.currentConnection()==imeConnection && socket!=null && state.value.phase==Phase.READY && voiceBeginWaiter===waiter) {
+                    "TV connection changed while starting voice input"
+                }
+                send(AndroidTvProtocol.voiceBegin(session))
+                voiceBeginWaiter=null
+                voiceSession=session
+            }
+            session
+        } catch(e:Exception) {
+            synchronized(voiceLock) { if(voiceBeginWaiter===waiter)voiceBeginWaiter=null }
+            throw e
+        }
+    }
+    override suspend fun sendVoiceChunk(sessionId:Int,samples:ByteArray)=withContext(Dispatchers.IO) {
+        check(samples.isNotEmpty() && samples.size<=AndroidTvProtocol.VOICE_CHUNK_SIZE) { "Invalid voice audio chunk" }
+        synchronized(voiceLock) {
+            check(voiceSession==sessionId && state.value.phase==Phase.READY) { "Voice session ended" }
+            AndroidTvProtocol.voicePayload(sessionId,samples).forEach(::send)
+        }
+    }
+    override suspend fun endVoice(sessionId:Int)=withContext(Dispatchers.IO) {
+        synchronized(voiceLock) {
+            if(voiceSession==sessionId) {
+                voiceSession=null
+                if(socket!=null)runCatching { send(AndroidTvProtocol.voiceEnd(sessionId)) }
+            }
+        }
+    }
+    override suspend fun cancelVoice()=withContext(Dispatchers.IO) {
+        synchronized(voiceLock) {
+            voiceBeginWaiter?.cancel()
+            voiceBeginWaiter=null
+            val session=voiceSession
+            voiceSession=null
+            if(session!=null && socket!=null)runCatching { send(AndroidTvProtocol.voiceEnd(session)) }
+        }
+    }
+
     override suspend fun launchApp(shortcut:AppShortcut) = withContext(Dispatchers.IO) {
         check(state.value.phase==Phase.READY && state.value.capabilities.apps)
         send(AndroidTvProtocol.app(shortcut))
@@ -242,10 +300,16 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
         reader?.cancel(); reader=null
         val remoteSocket=socket; val pairSocket=pairingSocket;val held=heldKey
         heldKey=null
+        val endingVoice=synchronized(voiceLock) {
+            voiceBeginWaiter?.cancel()
+            voiceBeginWaiter=null
+            voiceSession.also { voiceSession=null }
+        }
         socket=null; pairingSocket=null
         // SSLSocket.close writes close_notify; lifecycle callbacks must never perform that I/O.
         scope.launch {
             if(held!=null && remoteSocket!=null)runCatching { synchronized(sendLock) { Wire.write(remoteSocket.outputStream,AndroidTvProtocol.key(held,KeyDirection.UP)) } }
+            if(endingVoice!=null && remoteSocket!=null)runCatching { synchronized(sendLock) { Wire.write(remoteSocket.outputStream,AndroidTvProtocol.voiceEnd(endingVoice)) } }
             runCatching { remoteSocket?.close() }; runCatching { pairSocket?.close() }
             synchronized(imeLock) {if(imeFence.currentConnection()==cancelledConnection)ime.reset()} }
         state.value=RemoteState()

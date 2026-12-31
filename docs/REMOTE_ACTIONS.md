@@ -1,30 +1,43 @@
-# Remote press and hold behavior
+# Remote press, hold and voice behavior
 
 Android and iOS distinguish a physical key lifetime from repeated short presses. These are different TV actions: holding OK can open a context menu, while repeated OK clicks may repeatedly activate the selected item.
 
-## Current behavior
+## Press and hold behavior
 
 | Action | Android TV / Google TV native Wi-Fi | Other implemented connections |
 | --- | --- | --- |
 | Arrows | One native DOWN followed by UP on release | Repeated short presses where arrows are available |
 | OK | One native DOWN followed by UP, including a brief tap | One short OK only; no repeated selections |
+| Power | One native DOWN followed by UP on release; a long hold may open the TV's power menu | One short action per activation |
 | Volume, channels | Repeated supported commands | Repeated supported commands |
 | Rewind, fast forward | Repeated commands at a slower interval | Same, where supported |
 | Delete | Repeated backspace while held | Same, only where Delete is supported |
-| Power, mute, play/pause, digits, app shortcuts | One action per activation | One action per activation |
+| Mute, play/pause, digits, app shortcuts | One action per activation | One action per activation |
 | Home, Back, Menu and other secondary commands | Short press; distinct OEM long actions are not implemented | Short press where supported |
+
+The Android TV Power control in All Controls and any command tiles using the shared hold control now preserve the DOWN/UP lifetime. The iOS Android TV provider also preserves the Power key lifetime. Power is not added to the shared auto-repeat list, so other providers keep their existing one-shot behavior.
+
+The receiver and current TV app decide the effect of a native held key. Successful transport does not guarantee that every TV firmware displays a power menu; Google TV / Android TV version and device implementation can differ.
 
 Capability detection still decides which controls appear. The touchpad's tap-to-select is still a short tap; native OK hold applies to actual OK buttons in the D-pad, standalone controls, number pads and motion control panel.
 
-The receiver and current TV app decide the effect of a native held key. Successful transport does not guarantee that every TV app provides an OK context menu.
+## Android TV voice input
+
+Voice input is exposed only when the Android TV Remote v2 connection negotiates the VOICE capability bit. The user must explicitly activate the microphone control and grant Android's `RECORD_AUDIO` permission; the app does not request microphone access on startup.
+
+The phone streams microphone audio directly to the TV's voice service. It does not run speech-to-text or send recognized text. The transport follows the upstream Android TV Remote v2 message sequence: Search key (`KEYCODE_SEARCH` 84), TV voice-session begin (field 30), PCM payload (field 31), then voice-session end (field 32). Audio is 16-bit PCM, 8 kHz, mono. Payloads are split to at most 20 KiB; smaller final chunks are padded to the upstream 8 KiB minimum used for Shield TV compatibility.
+
+The microphone is active only while the voice control is running. Releasing/stopping the voice control, loss of the connection, switching TVs, backgrounding the app or disposing the voice control cancels capture and closes the TV voice session. Audio is not saved to disk by this implementation. TV firmware must support Remote v2 voice input for this control to work; negotiated capability does not guarantee identical assistant behavior on every model.
 
 ## Cancellation and ordering
 
 Release, gesture cancellation, removal of the control, backgrounding, loss of connection, switching devices and opening a panel stop active holds. Android keyboard focus loss also releases a keyboard-initiated hold. A pending native UP must finish before the next DOWN, even when an intermediate press is canceled before it starts. Releasing an old control cannot cancel the new control's hold. Unsupported-provider OK never falls back to an auto-repeat loop.
 
+Voice capture has a separate cancellation path and is stopped before disconnecting or changing providers. The provider also sends a final voice-session end when it closes a connection with an active session.
+
 ## Protocol evidence and limits
 
-- Android remote v2's upstream [message definitions](https://raw.githubusercontent.com/tronikos/androidtvremote2/main/src/androidtvremote2/remotemessage.proto) define START_LONG / END_LONG / SHORT as 1 / 2 / 3. Its [sender](https://raw.githubusercontent.com/tronikos/androidtvremote2/main/src/androidtvremote2/remote.py) accepts a key code with that direction. This is reverse-engineered upstream evidence, not a public Google remote-control SDK guarantee.
+- Android remote v2's upstream [message definitions](https://raw.githubusercontent.com/tronikos/androidtvremote2/main/src/androidtvremote2/remotemessage.proto) define START_LONG / END_LONG / SHORT as 1 / 2 / 3 and voice begin/payload/end as fields 30/31/32. Its [sender](https://raw.githubusercontent.com/tronikos/androidtvremote2/main/src/androidtvremote2/remote.py) documents the 8 kHz mono PCM voice stream and 20 KiB chunking. This is reverse-engineered upstream evidence, not a public Google remote-control SDK guarantee.
 - Samsung's upstream [LAN key implementation](https://github.com/xchwarze/samsung-tv-ws-api/blob/master/samsungtvws/remote.py) has Press/Release packets. OpenTV-Remote currently sends Click; native Samsung hold remains a separate implementation and physical qualification task. Samsung's [remote guide](https://developer.samsung.com/smarttv/develop/guides/user-interaction/remote-control.html) describes distinct physical long-press actions, which repeated short clicks cannot replace.
 - LG's [ConnectSDK mouse transport](https://raw.githubusercontent.com/ConnectSDK/Connect-SDK-Android-Core/master/src/com/connectsdk/service/webos/WebOSTVMouseSocketConnection.java) offers button/click/move/scroll without a key-down/up API in that transport.
 - Android [Bluetooth HID reports](https://developer.android.com/reference/android/bluetooth/BluetoothHidDevice#sendReport(android.bluetooth.BluetoothDevice,%20int,%20byte[])) could preserve a keyboard key state until a neutral report. OpenTV-Remote currently uses short reports; TV handling of held Enter and phone HID availability need physical testing. No iPhone Bluetooth HID support is implied.
@@ -33,8 +46,6 @@ Release, gesture cancellation, removal of the control, backgrounding, loss of co
 
 A directional joystick is feasible as an optional UI mode: a center dead zone stops navigation; displacement selects one dominant direction; hysteresis prevents boundary chatter; changing direction releases the previous key first. Center OK should stay separate to prevent accidental selections. This is directional navigation, not analog gamepad input. It is not enabled by this change; classic D-pad and swipe touchpad remain available.
 
-## Verification
+## Verification notes
 
-The pre-fix Android release-then-repress regression failed before changing the hold scheduler. After the fix, the current Android unit suite ran 111 tests with zero failures/errors/skips after removal of the retired receiver tests. Debug APK assembly and lint passed. Regression cases cover delayed release, canceled intermediate presses, stale ownership, transport failure cleanup, safe single-shot OK fallback, and DOWN/UP key encoding.
-
-Fifteen Android emulator UI/transport checks and the final iPhone Simulator native hold UI test passed against a loopback Android TV receiver. iOS Core tests passed24cases, and its signed Simulator build, formatter and bundle audit passed. See [TESTING.md](TESTING.md) for the executed cases and physical hardware limits.
+The changes add Android unit coverage for the POWER DOWN/UP encoding, negotiated voice capability, Remote v2 voice message fields, and packet size/padding boundaries. A successful build, test-suite run, and real-device Google TV / Shield TV voice-session test must still be recorded from the target build environment before describing the implementation as hardware-verified. The power-menu result is firmware-dependent and must be physically checked on the target TV.

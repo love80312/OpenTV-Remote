@@ -66,6 +66,21 @@ import com.luma.remote.ui.*
     },shape=shape,color=if(prominent)Accent else Panel,contentColor=if(prominent)Ink else MaterialTheme.colorScheme.onSurface) { Box(contentAlignment=Alignment.Center) { content() } }
 }
 
+
+@Composable internal fun PowerButton(vm:RemoteViewModel,modifier:Modifier=Modifier) {
+    val strings=LocalContext.current.resources
+    val haptic=LocalHapticFeedback.current
+    if(vm.supportsNativeHold(Command.POWER)) {
+        RepeatingKey(vm,Command.POWER,modifier,CircleShape) {
+            Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power),Modifier.size(22.dp))
+        }
+    } else {
+        FilledTonalIconButton(onClick={if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove);vm.send(Command.POWER)},modifier=modifier) {
+            Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power))
+        }
+    }
+}
+
 @Composable internal fun Dpad(vm:RemoteViewModel,caps:Capabilities,size:Dp,target:Dp=48.dp) {
     val strings=LocalContext.current.resources
 
@@ -102,7 +117,7 @@ import com.luma.remote.ui.*
             if(caption)Text(shortLabel,fontSize=if(large)14.sp else 10.sp,lineHeight=if(large)18.sp else 12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     } }
-    if(command in pressCommands)RepeatingKey(vm,command,modifier,RoundedCornerShape(if(joined)0.dp else 16.dp),prominent=command==Command.OK) { Content() }
+    if(command in pressCommands || vm.supportsNativeHold(command))RepeatingKey(vm,command,modifier,RoundedCornerShape(if(joined)0.dp else 16.dp),prominent=command==Command.OK) { Content() }
     else FilledTonalButton(onClick={if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove);vm.send(command)},modifier=modifier.semantics { contentDescription=strings.label(command) },contentPadding=PaddingValues(0.dp),shape=RoundedCornerShape(if(joined)0.dp else 16.dp),colors=ButtonDefaults.filledTonalButtonColors(containerColor=if(command==Command.OK || command==Command.PLAY_PAUSE)Accent else Panel,contentColor=if(command==Command.OK || command==Command.PLAY_PAUSE)Ink else MaterialTheme.colorScheme.onSurface)) { Content() }
 }
 internal fun commandIcon(command:Command):ImageVector=when(command) {

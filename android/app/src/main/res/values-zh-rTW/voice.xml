@@ -1,0 +1,5 @@
+<resources>
+    <string name="ui_voice">語音搜尋</string>
+    <string name="ui_stop_voice">停止語音搜尋</string>
+    <string name="ui_voice_permission_denied">即時電視語音搜尋需要麥克風權限。</string>
+</resources>
