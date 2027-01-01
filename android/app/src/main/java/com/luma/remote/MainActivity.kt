@@ -18,21 +18,23 @@ class MainActivity:AppCompatActivity() {
         setContent { OpenTVApp(model) }
     }
 
-    /** Use Traditional Chinese on first launch unless the user/system already selected an app locale. */
+    /** Migrate installs affected by the previous first-run locale check to Traditional Chinese once. */
     private fun applyFirstInstallLanguage() {
         val preferences=getSharedPreferences("ui",MODE_PRIVATE)
-        if(preferences.getBoolean(KEY_LANGUAGE_CONFIGURED,false))return
+        if(preferences.getBoolean(KEY_LANGUAGE_MIGRATION_V2,false))return
 
-        if(AppCompatDelegate.getApplicationLocales().isEmpty) {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("zh-TW"))
-        }
-        preferences.edit().putBoolean(KEY_LANGUAGE_CONFIGURED,true).apply()
+        // The previous implementation treated any existing AppCompat locale (including a
+        // stale English locale restored by Android) as an explicit user choice. Use a new
+        // migration key so that affected installs receive zh-TW once, then leave the picker
+        // and Android's per-app language setting in control on subsequent launches.
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("zh-TW"))
+        preferences.edit().putBoolean(KEY_LANGUAGE_MIGRATION_V2,true).apply()
     }
 
     override fun onStart() { super.onStart(); if(::model.isInitialized)model.resume() }
     override fun onStop() { if(::model.isInitialized)model.pause(); super.onStop() }
 
     private companion object {
-        const val KEY_LANGUAGE_CONFIGURED="language-configured"
+        const val KEY_LANGUAGE_MIGRATION_V2="language-migration-zh-TW-v2"
     }
 }

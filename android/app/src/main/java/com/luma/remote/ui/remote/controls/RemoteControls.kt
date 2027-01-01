@@ -35,9 +35,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.luma.remote.RemoteViewModel
 import com.luma.remote.protocol.*
 import com.luma.remote.ui.*
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable internal fun RepeatingKey(vm:RemoteViewModel,command:Command,modifier:Modifier,shape:Shape=CircleShape,prominent:Boolean=false,content:@Composable ()->Unit) {
     val strings=LocalContext.current.resources
@@ -72,10 +69,8 @@ import kotlinx.coroutines.launch
 /**
  * Power has distinct short and held-key protocol events:
  * - a quick tap sends SHORT;
- * - a press held for the long-press threshold sends DOWN;
+ * - a press held for Compose's long-press threshold sends DOWN;
  * - releasing a held press sends UP.
- *
- * The threshold prevents ordinary taps from being misreported as a DOWN/UP long press.
  */
 @Composable internal fun PowerButton(vm:RemoteViewModel,modifier:Modifier=Modifier) {
     val strings=LocalContext.current.resources
@@ -123,26 +118,24 @@ import kotlinx.coroutines.launch
             }.onFocusChanged {
                 if(!it.isFocused)vm.stopHold(token)
             }.focusable().pointerInput(vm,token) {
-                detectTapGestures(onPress={
-                    feedback()
-                    val pressScope=this
-                    coroutineScope {
-                        var longPressStarted=false
-                        val timer=launch {
-                            delay(500)
-                            longPressStarted=true
-                            vm.startHold(token,Command.POWER)
-                        }
+                var longPressStarted=false
+                detectTapGestures(
+                    onPress={
+                        feedback()
+                        longPressStarted=false
                         try {
-                            val released=pressScope.tryAwaitRelease()
+                            val released=tryAwaitRelease()
                             if(released && !longPressStarted)vm.send(Command.POWER)
                         } finally {
-                            // Release the native DOWN even when the pointer coroutine is cancelled.
-                            timer.cancel()
+                            // Always release a native DOWN when the pointer is lifted or cancelled.
                             if(longPressStarted)vm.stopHold(token)
                         }
+                    },
+                    onLongPress={
+                        longPressStarted=true
+                        vm.startHold(token,Command.POWER)
                     }
-                })
+                )
             },
             shape=CircleShape,
             color=Panel,

@@ -26,15 +26,21 @@ import com.luma.remote.RemoteViewModel
 @Composable internal fun VoiceRemoteButton(vm:RemoteViewModel) {
     val context=LocalContext.current
     val active by vm.voiceActive.collectAsStateWithLifecycle()
+
+    fun requestVoiceStart() {
+        Toast.makeText(context,R.string.ui_voice_starting,Toast.LENGTH_SHORT).show()
+        vm.startVoice()
+    }
+
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if(granted) vm.startVoice()
+        if(granted)requestVoiceStart()
         else Toast.makeText(context,R.string.ui_voice_permission_denied,Toast.LENGTH_LONG).show()
     }
     DisposableEffect(vm) { onDispose { vm.stopVoice() } }
     FilledTonalIconButton(
         onClick={
             if(active) vm.stopVoice()
-            else if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) vm.startVoice()
+            else if(ContextCompat.checkSelfPermission(context,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)requestVoiceStart()
             else permission.launch(Manifest.permission.RECORD_AUDIO)
         },
         modifier=Modifier.semantics { contentDescription=context.getString(if(active)R.string.ui_stop_voice else R.string.ui_voice) }

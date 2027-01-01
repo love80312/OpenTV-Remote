@@ -1,6 +1,7 @@
 <resources>
     <string name="ui_voice">語音搜尋</string>
     <string name="ui_stop_voice">停止語音搜尋</string>
+    <string name="ui_voice_starting">正在請求電視啟動語音搜尋，請稍候…</string>
     <string name="ui_voice_permission_denied">即時電視語音搜尋需要麥克風權限。</string>
-    <string name="status_voice_session_timeout">電視未回應語音啟動要求。請確認電視上的 Android TV Remote Service 正常運作，然後重試。</string>
+    <string name="status_voice_session_timeout">電視未回應語音啟動要求。請確認 Android TV Remote Service 正常運作；若仍失敗，請在電視的系統應用程式設定中清除該服務的資料，重新配對後再試。</string>
 </resources>
