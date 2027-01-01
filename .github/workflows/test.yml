@@ -25,17 +25,21 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Run Android unit tests
+        id: unit-tests
         run: |
           chmod +x ./android/gradlew
           ./android/gradlew -p android clean testDebugUnitTest
 
       - name: Enable KVM for Android Emulator
+        if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
       - name: Run Android UI tests on emulator
+        id: ui-tests
+        if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: 35
@@ -46,7 +50,11 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: ./android/gradlew -p android connectedDebugAndroidTest
 
+      # Produce a test APK even when emulator startup/tests fail; the workflow itself
+      # still reports failure, but a developer can install the build for diagnosis.
       - name: Build isolated test APK
+        id: build-apk
+        if: ${{ always() && !cancelled() && steps.unit-tests.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -62,10 +70,13 @@ jobs:
             echo '- Android 套件 ID：`com.luma.remote.test`'
             echo '- App 顯示名稱：`OpenTV-Remote 測試版`'
             echo "- SHA-256：`$apk_sha256`"
+            echo "- Android UI 測試結果：`${{ steps.ui-tests.outcome }}`"
+            echo '- 若 UI 測試失敗，請先查看同一工作流程的測試記錄；APK 僅供診斷，不代表測試通過。'
             echo '- 請在本次工作流程下方的 Artifact 區塊下載 APK；此 Artifact 不會包成 ZIP。'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload standalone APK
+        if: ${{ always() && !cancelled() && steps.build-apk.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           path: build/test-apk/OpenTV-Remote-Test.apk
