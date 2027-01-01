@@ -65,8 +65,10 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
     private var retry:Job?=null
     private var foreground=true
     private val holds=HoldRepeater(viewModelScope)
-    private var motionToken:Any?=null
+    @Volatile private var motionToken:Any?=null
     private var motionJob:Job?=null
+    private val motionLock=Any()
+    private val pendingMotion=MotionStepQueue()
     private data class Request(val owner:RemoteProvider,val command:Command?=null,val app:AppShortcut?=null,val click:Boolean=false)
     private val commands=Channel<Request>(8)
     private val cm=app.getSystemService(ConnectivityManager::class.java)
@@ -153,22 +155,55 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
             catch(_:Exception) { holds.stop(token); notice.value=strings.getString(R.string.status_could_not_send_check_the_tv_connection) }
         }
     }
-    fun startMotion(token:Any) { stopMotion();motionToken=token }
+    fun startMotion(token:Any) {
+        stopMotion()
+        synchronized(motionLock) { motionToken=token }
+    }
     fun stopMotion(token:Any?=null) {
-        if(token!=null && motionToken!==token)return
-        motionToken=null;motionJob?.cancel();motionJob=null
+        synchronized(motionLock) {
+            if(token!=null && motionToken!==token)return
+            motionToken=null
+            pendingMotion.clear()
+            motionJob?.cancel()
+            motionJob=null
+        }
     }
     fun motion(token:Any,step:MotionStep) {
         val p=provider ?: return
-        if(motionToken!==token || motionJob?.isActive==true || !foreground || remote.value.phase!=Phase.READY)return
+        synchronized(motionLock) {
+            if(motionToken!==token || !foreground || remote.value.phase!=Phase.READY)return
+            if(!pendingMotion.offer(step))return
+            drainMotionLocked(p,token)
+        }
+    }
+    private fun drainMotion(owner:RemoteProvider,token:Any) {
+        synchronized(motionLock) { drainMotionLocked(owner,token) }
+    }
+    /** Caller holds motionLock so an input cannot slip between the empty check and job hand-off. */
+    private fun drainMotionLocked(owner:RemoteProvider,token:Any) {
+        if(motionJob?.isActive==true || motionToken!==token || provider!==owner || !foreground || remote.value.phase!=Phase.READY)return
         motionJob=viewModelScope.launch {
             try {
-                if(motionToken!==token || provider!==p || !foreground)return@launch
-                if(step.key!=null && step.key in remote.value.capabilities.commands)p.command(step.key)
-                else if(step.scroll!=0f && remote.value.capabilities.scroll)p.scroll(step.scroll)
-                else if(step.key==null && remote.value.capabilities.pointer)p.move(step.dx,step.dy)
+                while(motionToken===token && provider===owner && foreground && remote.value.phase==Phase.READY) {
+                    val step=pendingMotion.poll() ?: break
+                    when {
+                        step.key!=null && step.key in remote.value.capabilities.commands -> owner.command(step.key)
+                        step.scroll!=0f && remote.value.capabilities.scroll -> owner.scroll(step.scroll)
+                        step.key==null && step.scroll==0f && remote.value.capabilities.pointer && (step.dx!=0f || step.dy!=0f) -> owner.move(step.dx,step.dy)
+                    }
+                }
             } catch(e:CancellationException) { throw e }
-            catch(_:Exception) { stopMotion(token);notice.value=strings.getString(R.string.status_motion_control_disconnected) }
+            catch(_:Exception) {
+                stopMotion(token)
+                notice.value=strings.getString(R.string.status_motion_control_disconnected)
+            } finally {
+                val current=currentCoroutineContext()[Job]
+                val restart=synchronized(motionLock) {
+                    if(motionJob===current)motionJob=null
+                    motionToken===token && provider===owner && foreground && remote.value.phase==Phase.READY && pendingMotion.isNotEmpty
+                }
+                if(restart)drainMotion(owner,token)
+            }
         }
     }
     fun click() {

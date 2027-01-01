@@ -21,7 +21,10 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
     private var device: TvDevice? = null
     private val scope = CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private var reader: Job? = null
-    companion object { private val keyboardIds=java.util.concurrent.atomic.AtomicLong() }
+    companion object {
+        private val keyboardIds=java.util.concurrent.atomic.AtomicLong()
+        const val VOICE_SESSION_TIMEOUT_MS = 4_000L
+    }
     private var features = 0
     private val ime=AndroidImeSession()
     private val imeLock=Any()
@@ -175,7 +178,8 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
         }
         try {
             send(AndroidTvProtocol.voiceSearch())
-            val session=withTimeout(2_000) { pending.await() }
+            // Allow slower Google TV voice services more time to allocate their session.
+            val session=withTimeout(VOICE_SESSION_TIMEOUT_MS) { pending.await() }
             send(AndroidTvProtocol.voiceBegin(session))
             voiceSession=session
             session
