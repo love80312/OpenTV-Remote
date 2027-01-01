@@ -51,6 +51,8 @@ dependencies {
     // The main implementation BOM does not assign a version to UI-test artifacts.
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    // AndroidX test internals reference these annotations during R8 instrumentation-test shrinking.
+    androidTestImplementation("com.google.errorprone:error_prone_annotations:2.54.0")
 }
 
 // Preset fixture changes must invalidate unit-test results even when Kotlin source is unchanged.
