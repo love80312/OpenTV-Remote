@@ -9,6 +9,7 @@ import androidx.compose.foundation.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -101,8 +102,20 @@ private val controlHeight:Dp @Composable get()=controlTarget+8.dp
                     }
                 }
                 if(caps.voice)VoiceRemoteButton(vm)
-                if(Command.POWER in caps.commands)PowerButton(vm,Modifier.size(48.dp))
+                if(Command.POWER in caps.commands) {
+                    PressHoldKey(
+                        vm,Command.POWER,Modifier.size(48.dp),shape=CircleShape,
+                        containerColor=MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor=MaterialTheme.colorScheme.onSecondaryContainer
+                    ) { Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power)) }
+                }
             } else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                // Keep the original top-left customization entry in the same position
+                // during reconnect/pairing transitions; the editor can be opened before
+                // remote capabilities have finished negotiating.
+                IconButton(onClick={canvasEditing=true}) {
+                    Icon(Icons.Outlined.Tune,strings.getString(R.string.ui_customize_remote),tint=Accent)
+                }
                 Text(tv.name,Modifier.weight(1f),fontSize=19.sp,fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis)
                 IconButton(onClick={vm.page.value=1}) { Icon(Icons.Outlined.SwapHoriz,strings.getString(R.string.ui_switch_tv),tint=Muted) }
             }
@@ -451,16 +464,20 @@ private val extraKeys=listOf(Command.INPUT,Command.CHANNEL_UP,Command.CHANNEL_DO
 
 @Composable private fun RemoteKey(vm:RemoteViewModel,command:Command,icon:ImageVector,modifier:Modifier=Modifier,showLabel:Boolean=false,accent:Boolean=false) {
     val strings=LocalContext.current.resources
-
-    if(command in pressCommands) {
-        RepeatingKey(vm,command,modifier.heightIn(min=controlHeight),RoundedCornerShape(16.dp),prominent=accent || command==Command.OK) {
-            Column(Modifier.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                Icon(icon,null,Modifier.size(23.dp))
-                if(showLabel) {
-                    Text(if(command==Command.CHANNEL_UP || command==Command.CHANNEL_DOWN)strings.getString(R.string.ui_ch) else strings.label(command),fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-                }
+    @Composable fun Content() {
+        Column(Modifier.padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Icon(icon,null,Modifier.size(23.dp))
+            if(showLabel) {
+                Text(if(command==Command.CHANNEL_UP || command==Command.CHANNEL_DOWN)strings.getString(R.string.ui_ch) else strings.label(command),fontSize=12.sp,lineHeight=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
             }
         }
+    }
+    if(command==Command.OK || command==Command.POWER) {
+        PressHoldKey(vm,command,modifier.heightIn(min=controlHeight),RoundedCornerShape(16.dp),prominent=accent || command==Command.OK) { Content() }
+        return
+    }
+    if(command in pressCommands) {
+        RepeatingKey(vm,command,modifier.heightIn(min=controlHeight),RoundedCornerShape(16.dp),prominent=accent) { Content() }
         return
     }
     val haptic=LocalHapticFeedback.current

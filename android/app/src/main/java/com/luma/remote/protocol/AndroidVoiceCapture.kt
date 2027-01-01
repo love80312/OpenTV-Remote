@@ -4,60 +4,74 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
-/** Streams microphone PCM directly to Android TV Remote v2; it never performs speech recognition. */
+/** Captures mono 8 kHz, 16-bit PCM and emits protocol-sized voice packets. */
 internal class AndroidVoiceCapture {
-    suspend fun capture(send: suspend (ByteArray) -> Unit) = withContext(Dispatchers.IO) {
-        val sampleRate = 8_000
-        val minBuffer = AudioRecord.getMinBufferSize(
+    suspend fun record(onChunk:suspend (ByteArray)->Unit)=withContext(Dispatchers.IO) {
+        val sampleRate=8_000
+        val packetSize=8*1024 // Remote v2 receivers require at least 8 KiB per sample packet.
+        val minBuffer=AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        check(minBuffer > 0) { "This device does not support 8 kHz microphone capture" }
+        check(minBuffer>0) { "The microphone does not support 8 kHz mono PCM recording." }
 
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuffer, 32 * 1024)
-        )
-        val readBuffer = ByteArray(8 * 1024)
-        val packetBuffer = ByteArray(AndroidTvProtocol.VOICE_CHUNK_MIN_SIZE)
-        var packetSize = 0
+        val recorder=AudioRecord.Builder()
+            .setAudioSource(MediaRecorder.AudioSource.MIC)
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(maxOf(minBuffer,packetSize*4))
+            .build()
+        check(recorder.state==AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            "Could not initialize microphone recording."
+        }
+
+        val packet=ByteArray(packetSize)
+        val readBuffer=ByteArray(packetSize/2)
+        var packetFilled=0
         try {
-            check(recorder.state == AudioRecord.STATE_INITIALIZED) {
-                "Could not initialize the microphone"
-            }
             recorder.startRecording()
-            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                "Could not start microphone capture"
-            }
-            while (currentCoroutineContext().isActive) {
-                val count = recorder.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING)
-                check(count >= 0) { "Microphone read failed: $count" }
-                if (count == 0) continue
-
-                var offset = 0
-                while (offset < count) {
-                    val copied = minOf(packetBuffer.size - packetSize, count - offset)
-                    readBuffer.copyInto(packetBuffer, packetSize, offset, offset + copied)
-                    packetSize += copied
-                    offset += copied
-                    if (packetSize == packetBuffer.size) {
-                        send(packetBuffer.copyOf())
-                        packetSize = 0
+            while(currentCoroutineContext().isActive) {
+                val count=recorder.read(readBuffer,0,readBuffer.size,AudioRecord.READ_NON_BLOCKING)
+                when {
+                    count>0 -> {
+                        var offset=0
+                        while(offset<count) {
+                            val copy=minOf(packet.size-packetFilled,count-offset)
+                            readBuffer.copyInto(packet,packetFilled,offset,offset+copy)
+                            packetFilled+=copy
+                            offset+=copy
+                            if(packetFilled==packet.size) {
+                                onChunk(packet.copyOf())
+                                packetFilled=0
+                            }
+                        }
                     }
+                    count==0 -> delay(10)
+                    else -> error("Microphone read failed ($count).")
                 }
             }
-            if (packetSize > 0) send(packetBuffer.copyOf(packetSize))
         } finally {
-            runCatching {
-                if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+            if(recorder.recordingState==AudioRecord.RECORDSTATE_RECORDING) {
+                runCatching { recorder.stop() }
+            }
+            // Flush the final partial packet as silence-padded PCM when the user stops.
+            if(packetFilled>0) {
+                val tail=ByteArray(packetSize)
+                packet.copyInto(tail,0,0,packetFilled)
+                withContext(NonCancellable) { runCatching { onChunk(tail) } }
             }
             recorder.release()
         }

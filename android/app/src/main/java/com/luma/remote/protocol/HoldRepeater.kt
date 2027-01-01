@@ -3,8 +3,8 @@ package com.luma.remote.protocol
 import kotlinx.coroutines.*
 
 internal val repeatingCommands=setOf(Command.UP,Command.DOWN,Command.LEFT,Command.RIGHT,Command.VOLUME_UP,Command.VOLUME_DOWN,Command.CHANNEL_UP,Command.CHANNEL_DOWN,Command.REWIND,Command.FORWARD,Command.DELETE)
-// OK needs a duration, never a stream of repeated selections on tap-only providers.
-internal val pressCommands=repeatingCommands+Command.OK
+// OK and POWER are tap-or-hold keys: taps stay SHORT; holds use native DOWN/UP where supported.
+internal val pressCommands=repeatingCommands+setOf(Command.OK,Command.POWER)
 
 /** Sends serially, without a queue: slow transports never accumulate repeated commands. */
 internal class HoldRepeater(private val scope:CoroutineScope,private val initialDelay:Long=400,private val interval:Long=130) {

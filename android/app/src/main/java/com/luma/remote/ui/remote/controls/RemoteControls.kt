@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -35,6 +36,68 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.luma.remote.RemoteViewModel
 import com.luma.remote.protocol.*
 import com.luma.remote.ui.*
+
+/** A tap sends SHORT. Only a deliberate long press sends native DOWN until release. */
+@Composable internal fun PressHoldKey(
+    vm:RemoteViewModel,
+    command:Command,
+    modifier:Modifier=Modifier,
+    shape:Shape=CircleShape,
+    prominent:Boolean=false,
+    containerColor:Color?=null,
+    contentColor:Color?=null,
+    content:@Composable ()->Unit
+) {
+    val strings=LocalContext.current.resources
+    val haptic=LocalHapticFeedback.current
+    val lifecycle=LocalLifecycleOwner.current
+    val token=remember(vm,command) { Any() }
+    fun feedback() { if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    DisposableEffect(vm,lifecycle,token) {
+        val observer=LifecycleEventObserver { _,event -> if(event==Lifecycle.Event.ON_PAUSE)vm.stopHold(token) }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose { lifecycle.lifecycle.removeObserver(observer);vm.stopHold(token) }
+    }
+    Surface(
+        modifier=modifier
+            .semantics {
+                role=Role.Button
+                contentDescription=strings.label(command)
+                onClick { feedback();vm.send(command);true }
+            }
+            .onKeyEvent { event ->
+                if(event.key in setOf(Key.Enter,Key.NumPadEnter,Key.DirectionCenter,Key.Spacebar)) {
+                    if(event.type==KeyEventType.KeyUp) { feedback();vm.send(command) }
+                    true
+                } else false
+            }
+            .onFocusChanged { if(!it.isFocused)vm.stopHold(token) }
+            .focusable()
+            .pointerInput(vm,command,token) {
+                var longPressActive=false
+                detectTapGestures(
+                    onPress={
+                        try { tryAwaitRelease() }
+                        finally {
+                            if(longPressActive) {
+                                vm.stopHold(token)
+                                longPressActive=false
+                            }
+                        }
+                    },
+                    onLongPress={
+                        longPressActive=true
+                        feedback()
+                        vm.startHold(token,command)
+                    },
+                    onTap={feedback();vm.send(command)}
+                )
+            },
+        shape=shape,
+        color=containerColor ?: if(prominent)Accent else Panel,
+        contentColor=contentColor ?: if(prominent)Ink else MaterialTheme.colorScheme.onSurface
+    ) { Box(contentAlignment=Alignment.Center) { content() } }
+}
 
 @Composable internal fun RepeatingKey(vm:RemoteViewModel,command:Command,modifier:Modifier,shape:Shape=CircleShape,prominent:Boolean=false,content:@Composable ()->Unit) {
     val strings=LocalContext.current.resources
@@ -66,92 +129,6 @@ import com.luma.remote.ui.*
     },shape=shape,color=if(prominent)Accent else Panel,contentColor=if(prominent)Ink else MaterialTheme.colorScheme.onSurface) { Box(contentAlignment=Alignment.Center) { content() } }
 }
 
-/**
- * Power has distinct short and held-key protocol events:
- * - a quick tap sends SHORT;
- * - a press held for Compose's long-press threshold sends DOWN;
- * - releasing a held press sends UP.
- */
-@Composable internal fun PowerButton(vm:RemoteViewModel,modifier:Modifier=Modifier) {
-    val strings=LocalContext.current.resources
-    val haptic=LocalHapticFeedback.current
-    val lifecycle=LocalLifecycleOwner.current
-    val token=remember { Any() }
-
-    fun feedback() {
-        if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
-
-    if(vm.supportsNativeHold(Command.POWER)) {
-        DisposableEffect(vm,lifecycle) {
-            val observer=LifecycleEventObserver { _,event ->
-                if(event==Lifecycle.Event.ON_PAUSE)vm.stopHold(token)
-            }
-            lifecycle.lifecycle.addObserver(observer)
-            onDispose {
-                lifecycle.lifecycle.removeObserver(observer)
-                vm.stopHold(token)
-            }
-        }
-
-        Surface(
-            modifier=modifier.semantics {
-                role=Role.Button
-                contentDescription=strings.getString(R.string.ui_power)
-                onClick {
-                    feedback()
-                    vm.send(Command.POWER)
-                    true
-                }
-            }.onKeyEvent { event ->
-                if(event.key in setOf(Key.Enter,Key.NumPadEnter,Key.DirectionCenter,Key.Spacebar)) {
-                    when(event.type) {
-                        KeyEventType.KeyDown -> if(event.nativeKeyEvent.repeatCount==0) {
-                            feedback()
-                            vm.startHold(token,Command.POWER)
-                        }
-                        KeyEventType.KeyUp -> vm.stopHold(token)
-                        else -> Unit
-                    }
-                    true
-                } else false
-            }.onFocusChanged {
-                if(!it.isFocused)vm.stopHold(token)
-            }.focusable().pointerInput(vm,token) {
-                var longPressStarted=false
-                detectTapGestures(
-                    onPress={
-                        feedback()
-                        longPressStarted=false
-                        try {
-                            val released=tryAwaitRelease()
-                            if(released && !longPressStarted)vm.send(Command.POWER)
-                        } finally {
-                            // Always release a native DOWN when the pointer is lifted or cancelled.
-                            if(longPressStarted)vm.stopHold(token)
-                        }
-                    },
-                    onLongPress={
-                        longPressStarted=true
-                        vm.startHold(token,Command.POWER)
-                    }
-                )
-            },
-            shape=CircleShape,
-            color=Panel,
-            contentColor=MaterialTheme.colorScheme.onSurface
-        ) {
-            Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
-                Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power),Modifier.size(22.dp))
-            }
-        }
-    } else {
-        FilledTonalIconButton(onClick={feedback();vm.send(Command.POWER)},modifier=modifier) {
-            Icon(Icons.Outlined.PowerSettingsNew,strings.getString(R.string.ui_power))
-        }
-    }
-}
-
 @Composable internal fun Dpad(vm:RemoteViewModel,caps:Capabilities,size:Dp,target:Dp=48.dp) {
     val strings=LocalContext.current.resources
 
@@ -162,10 +139,11 @@ import com.luma.remote.ui.*
             RepeatingKey(vm,command,Modifier.align(alignment).padding(4.dp).size(target)) { Icon(icon,null,Modifier.size(30.dp),tint=MaterialTheme.colorScheme.onSurface) }
         } }
         if(Command.OK in caps.commands) {
-            RepeatingKey(vm,Command.OK,Modifier.size(if(size<200.dp)72.dp else 80.dp),prominent=true) { Text(strings.getString(R.string.ui_ok),fontSize=21.sp,fontWeight=FontWeight.Bold) }
+            PressHoldKey(vm,Command.OK,Modifier.size(if(size<200.dp)72.dp else 80.dp),shape=CircleShape,prominent=true) { Text(strings.getString(R.string.ui_ok),fontSize=21.sp,fontWeight=FontWeight.Bold) }
         }
     }
 }
+
 @Composable internal fun RemoteCommand(vm:RemoteViewModel,command:Command,modifier:Modifier=Modifier,joined:Boolean=false) {
     val strings=LocalContext.current.resources
 
@@ -188,9 +166,12 @@ import com.luma.remote.ui.*
             if(caption)Text(shortLabel,fontSize=if(large)14.sp else 10.sp,lineHeight=if(large)18.sp else 12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     } }
-    if(command in pressCommands || vm.supportsNativeHold(command))RepeatingKey(vm,command,modifier,RoundedCornerShape(if(joined)0.dp else 16.dp),prominent=command==Command.OK) { Content() }
-    else FilledTonalButton(onClick={if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove);vm.send(command)},modifier=modifier.semantics { contentDescription=strings.label(command) },contentPadding=PaddingValues(0.dp),shape=RoundedCornerShape(if(joined)0.dp else 16.dp),colors=ButtonDefaults.filledTonalButtonColors(containerColor=if(command==Command.OK || command==Command.PLAY_PAUSE)Accent else Panel,contentColor=if(command==Command.OK || command==Command.PLAY_PAUSE)Ink else MaterialTheme.colorScheme.onSurface)) { Content() }
+    if(command in setOf(Command.OK,Command.POWER)) {
+        PressHoldKey(vm,command,modifier,RoundedCornerShape(if(joined)0.dp else 16.dp),prominent=command==Command.OK) { Content() }
+    } else if(command in pressCommands)RepeatingKey(vm,command,modifier,RoundedCornerShape(if(joined)0.dp else 16.dp),prominent=command==Command.OK) { Content() }
+    else FilledTonalButton(onClick={if(vm.haptics)haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove);vm.send(command)},modifier=modifier.semantics { contentDescription=strings.label(command) },contentPadding=PaddingValues(0.dp),shape=RoundedCornerShape(if(joined)0.dp else 16.dp),colors=ButtonDefaults.filledTonalButtonColors(containerColor=if(command==Command.PLAY_PAUSE)Accent else Panel,contentColor=if(command==Command.PLAY_PAUSE)Ink else MaterialTheme.colorScheme.onSurface)) { Content() }
 }
+
 internal fun commandIcon(command:Command):ImageVector=when(command) {
         Command.UP -> Icons.Outlined.KeyboardArrowUp;Command.DOWN -> Icons.Outlined.KeyboardArrowDown
         Command.LEFT -> Icons.Outlined.KeyboardArrowLeft;Command.RIGHT -> Icons.Outlined.KeyboardArrowRight

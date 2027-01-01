@@ -32,9 +32,10 @@ import com.luma.remote.R
                 "zh-TW" to "正體中文"
             ).forEach { (code,title) ->
                 fun choose() {
-                    // Remember an explicit choice, including "system default", so first-run
-                    // initialization does not overwrite the user's preference on a later launch.
-                    context.getSharedPreferences("ui",0).edit().putBoolean("language-configured",true).apply()
+                    context.getSharedPreferences("ui",0).edit()
+                        .putBoolean("language-user-selected",true)
+                        .putBoolean("language-initialized",true)
+                        .apply()
                     dismiss()
                     AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(code))
                 }

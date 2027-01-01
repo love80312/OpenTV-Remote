@@ -1,7 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ui_voice">Voice search</string>
-    <string name="ui_stop_voice">Stop voice search</string>
-    <string name="ui_voice_starting">Requesting a voice session from your TV…</string>
-    <string name="ui_voice_permission_denied">Microphone permission is required for live TV voice search.</string>
-    <string name="status_voice_session_timeout">The TV did not start a voice session. Check that Android TV Remote Service is running. If it still fails, clear that system app\'s storage on the TV, pair again, and retry.</string>
+    <string name="ui_voice">Voice input</string>
+    <string name="ui_voice_stop">Stop voice input</string>
+    <string name="status_voice_permission_denied">Microphone permission was denied. Allow microphone access in Android app settings to use voice input.</string>
+    <string name="status_voice_start_failed">Could not start voice input. Check the TV connection and microphone, then try again.</string>
 </resources>

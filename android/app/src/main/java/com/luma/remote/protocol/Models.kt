@@ -25,12 +25,11 @@ interface RemoteProvider {
     fun nativeHold(command:Command):Boolean = false
     suspend fun beginHold(command:Command) { error("Held keys unavailable") }
     suspend fun endHold(command:Command) {}
-    suspend fun beginVoice():Int { error("TV voice input unavailable") }
-    suspend fun sendVoiceChunk(sessionId:Int,samples:ByteArray) { error("TV voice input unavailable") }
-    suspend fun endVoice(sessionId:Int) {}
-    suspend fun cancelVoice() {}
     suspend fun launchApp(shortcut: AppShortcut) { error("App shortcuts are unavailable") }
     suspend fun text(value: String) { error("Text entry is unavailable") }
+    suspend fun startVoice():Long { error("Voice input is unavailable") }
+    suspend fun sendVoiceChunk(session:Long,samples:ByteArray) { error("Voice input is unavailable") }
+    suspend fun endVoice(session:Long) {}
     suspend fun keyboardEdit(session:Long,value:TvImeValue,composing:Boolean,revision:Long,baseVersion:Long):Boolean = false
     suspend fun keyboardManual(session:Long,value:String):Boolean = false
     suspend fun keyboardEnter(session:Long,revision:Long):Boolean = false
@@ -68,18 +67,22 @@ data class AppShortcut(val name:String,val url:String,val icon:ShortcutIcon=Shor
 }
 
 object AndroidTvProtocol {
-    // POWER is a held key only on Android TV Remote v2. It is deliberately not added to pressCommands,
-    // so other providers retain their existing one-shot power behavior.
+    // POWER is a native DOWN/UP key on Android TV, just like the navigation cluster.
     val heldCommands=setOf(Command.UP,Command.DOWN,Command.LEFT,Command.RIGHT,Command.OK,Command.POWER)
     val digits=listOf(Command.ZERO,Command.ONE,Command.TWO,Command.THREE,Command.FOUR,Command.FIVE,Command.SIX,Command.SEVEN,Command.EIGHT,Command.NINE)
-    const val VOICE_CHUNK_SIZE = 20 * 1024
-    const val VOICE_CHUNK_MIN_SIZE = 8 * 1024
     fun capabilities(features:Int):Capabilities {
         val commands=if(features and 2 != 0) Command.entries.toMutableSet() else mutableSetOf()
         if(features and 64 == 0)commands.removeAll(setOf(Command.VOLUME_UP,Command.VOLUME_DOWN,Command.MUTE))
         if(features and 32 == 0)commands.remove(Command.POWER)
         return Capabilities(commands,text=features and 4 != 0,apps=features and 512 != 0,voice=features and 8 != 0)
     }
+    fun voiceSearch():ByteArray=Wire.bytes(10,Wire.message(Wire.int(1,84),Wire.int(2,KeyDirection.SHORT.wire)))
+    fun voiceBegin(session:Long):ByteArray=Wire.bytes(30,Wire.int(1,session.toInt()))
+    fun voicePayload(session:Long,samples:ByteArray):ByteArray {
+        require(samples.size in (8*1024)..(20*1024)) { "Voice packets must contain 8–20 KiB of PCM samples." }
+        return Wire.bytes(31,Wire.message(Wire.int(1,session.toInt()),Wire.bytes(2,samples)))
+    }
+    fun voiceEnd(session:Long):ByteArray=Wire.bytes(32,Wire.int(1,session.toInt()))
     fun keyboardRequest(message:List<Wire.Field>,id:Long):TvKeyboardRequest? {
         val show=message.firstOrNull { it.number==22 }?.bytes ?: return null
         val field=Wire.parse(show).firstOrNull { it.number==2 }?.bytes ?: return null
@@ -93,23 +96,6 @@ object AndroidTvProtocol {
         val edit=Wire.message(Wire.int(1,1),Wire.bytes(2,obj))
         return Wire.bytes(21,Wire.message(Wire.int(1,imeCounter),Wire.int(2,fieldCounter),Wire.bytes(3,edit)))
     }
-    fun key(command:Command,direction:KeyDirection=KeyDirection.SHORT)=keyCode(command.androidKey,direction)
-    fun keyCode(androidKey:Int,direction:KeyDirection=KeyDirection.SHORT)=Wire.bytes(10,Wire.message(Wire.int(1,androidKey),Wire.int(2,direction.wire)))
-    fun voiceSearch()=keyCode(84,KeyDirection.SHORT)
-    fun voiceBegin(sessionId:Int):ByteArray { require(sessionId>0);return Wire.bytes(30,Wire.int(1,sessionId)) }
-    fun voicePayload(sessionId:Int,samples:ByteArray):List<ByteArray> {
-        require(sessionId>0 && samples.isNotEmpty())
-        val result=ArrayList<ByteArray>((samples.size+VOICE_CHUNK_SIZE-1)/VOICE_CHUNK_SIZE)
-        var offset=0
-        while(offset<samples.size) {
-            val count=minOf(VOICE_CHUNK_SIZE,samples.size-offset)
-            val piece=samples.copyOfRange(offset,offset+count)
-            val normalized=if(piece.size<VOICE_CHUNK_MIN_SIZE)piece.copyOf(VOICE_CHUNK_MIN_SIZE) else piece
-            result+=Wire.bytes(31,Wire.message(Wire.int(1,sessionId),Wire.bytes(2,normalized)))
-            offset+=count
-        }
-        return result
-    }
-    fun voiceEnd(sessionId:Int):ByteArray { require(sessionId>0);return Wire.bytes(32,Wire.int(1,sessionId)) }
+    fun key(command:Command,direction:KeyDirection=KeyDirection.SHORT)=Wire.bytes(10,Wire.message(Wire.int(1,command.androidKey),Wire.int(2,direction.wire)))
     fun app(shortcut:AppShortcut):ByteArray { require(shortcut.isValid()); return Wire.bytes(90,Wire.string(1,shortcut.launchUri())) }
 }

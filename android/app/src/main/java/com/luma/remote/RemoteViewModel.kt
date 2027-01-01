@@ -38,6 +38,8 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
     val pairingBusy=MutableStateFlow(false)
     val page=MutableStateFlow(0)
     val welcomed=MutableStateFlow(app.getSharedPreferences("ui",0).getBoolean("welcomed",false))
+    val voiceBusy=MutableStateFlow(false)
+    private var voiceJob:Job?=null
     var haptics:Boolean
         get()=ui.getBoolean("haptics",true)
         set(value) { ui.edit().putBoolean("haptics",value).apply() }
@@ -65,14 +67,11 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
     private val holds=HoldRepeater(viewModelScope)
     private var motionToken:Any?=null
     private var motionJob:Job?=null
-    val voiceActive=MutableStateFlow(false)
-    private var voiceJob:Job?=null
-    private var voiceGeneration=0L
     private data class Request(val owner:RemoteProvider,val command:Command?=null,val app:AppShortcut?=null,val click:Boolean=false)
     private val commands=Channel<Request>(8)
     private val cm=app.getSystemService(ConnectivityManager::class.java)
     private val network=object:ConnectivityManager.NetworkCallback() {
-        override fun onLost(network:Network) { viewModelScope.launch { if(foreground && selected.value?.platform!=Platform.BLUETOOTH && selected.value!=null) { stopVoice();holds.stop();stopMotion(); provider?.disconnect(); remote.value=RemoteState(Phase.ERROR,"Network changed. Waiting to reconnect…",messageRes=R.string.status_network_changed_waiting_to_reconnect) } } }
+        override fun onLost(network:Network) { viewModelScope.launch { if(foreground && selected.value?.platform!=Platform.BLUETOOTH && selected.value!=null) { holds.stop();stopMotion();stopVoice(); provider?.disconnect(); remote.value=RemoteState(Phase.ERROR,"Network changed. Waiting to reconnect…",messageRes=R.string.status_network_changed_waiting_to_reconnect) } } }
         override fun onAvailable(network:Network) { viewModelScope.launch { delay(800); if(foreground && selected.value!=null && selected.value?.platform!=Platform.BLUETOOTH && remote.value.phase in setOf(Phase.ERROR,Phase.DISCONNECTED))reconnect() } }
     }
     init {
@@ -103,7 +102,7 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
             var wasReady=false
             p.state.collect { state ->
                 remote.value=state
-                if(state.phase!=Phase.READY) { stopVoice();holds.stop();stopMotion() }
+                if(state.phase!=Phase.READY) { holds.stop();stopMotion();stopVoice() }
                 if(state.phase==Phase.READY && !wasReady) { wasReady=true; vault.save(tv); saved.value=vault.saved(); ui.edit().putString("last-tv",tv.id).apply() }
                 if(state.phase==Phase.ERROR && state.retryable && wasReady && foreground && tv.platform!=Platform.BLUETOOTH) {
                     wasReady=false
@@ -140,10 +139,9 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
         if(remote.value.phase!=Phase.READY || command !in remote.value.capabilities.commands)return
         if(!commands.trySend(Request(p,command=command)).isSuccess)notice.value=strings.getString(R.string.status_please_wait_for_the_previous_command)
     }
-    fun supportsNativeHold(command:Command):Boolean = provider?.nativeHold(command)==true
     fun startHold(token:Any,command:Command) {
+        if(command !in pressCommands)return
         val p=provider ?: return
-        if(command !in pressCommands && !p.nativeHold(command))return
         if(p.nativeHold(command)) {
             holds.startNative(token,{foreground && provider===p && remote.value.phase==Phase.READY && command in remote.value.capabilities.commands},
                 begin={p.beginHold(command)},end={p.endHold(command)},onError={if(provider===p && remote.value.phase==Phase.READY)notice.value=strings.getString(R.string.status_could_not_send_check_the_tv_connection)})
@@ -155,52 +153,6 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
             catch(_:Exception) { holds.stop(token); notice.value=strings.getString(R.string.status_could_not_send_check_the_tv_connection) }
         }
     }
-    fun stopHold(token:Any) { holds.stop(token) }
-    fun stopHolds() { holds.stop() }
-
-    /** Starts an explicit, permission-gated live microphone session. No speech-to-text is performed. */
-    fun startVoice() {
-        if(voiceActive.value || voiceJob?.isCompleted==false)return
-        voiceJob=null
-        val p=provider ?: return
-        if(!foreground || remote.value.phase!=Phase.READY || !remote.value.capabilities.voice)return
-        val generation=++voiceGeneration
-        voiceActive.value=true
-        voiceJob=viewModelScope.launch {
-            var session:Int?=null
-            try {
-                session=p.beginVoice()
-                if(!voiceAllowed(generation,p))throw CancellationException("Voice session no longer active")
-                AndroidVoiceCapture().capture { samples ->
-                    if(!voiceAllowed(generation,p))throw CancellationException("Voice session no longer active")
-                    p.sendVoiceChunk(session!!,samples)
-                }
-            } catch(e:TimeoutCancellationException) {
-                // A TV voice-session timeout is an actual protocol failure, not a user stop.
-                // Report it instead of silently treating it as ordinary coroutine cancellation.
-                if(generation==voiceGeneration && foreground) {
-                    notice.value=strings.getString(R.string.status_voice_session_timeout)
-                }
-            } catch(e:CancellationException) {
-                throw e
-            } catch(_:Exception) {
-                if(generation==voiceGeneration && foreground)notice.value=strings.getString(R.string.status_could_not_send_check_the_tv_connection)
-            } finally {
-                withContext(NonCancellable+Dispatchers.IO) {
-                    runCatching { if(session!=null)p.endVoice(session!!) else p.cancelVoice() }
-                }
-                if(voiceJob===currentCoroutineContext()[Job])voiceJob=null
-                if(generation==voiceGeneration)voiceActive.value=false
-            }
-        }
-    }
-    private fun voiceAllowed(generation:Long,owner:RemoteProvider):Boolean = generation==voiceGeneration && foreground && provider===owner && remote.value.phase==Phase.READY && remote.value.capabilities.voice
-    fun stopVoice() {
-        voiceGeneration++
-        voiceActive.value=false
-        voiceJob?.cancel()
-    }
-
     fun startMotion(token:Any) { stopMotion();motionToken=token }
     fun stopMotion(token:Any?=null) {
         if(token!=null && motionToken!==token)return
@@ -224,6 +176,40 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
         if(remote.value.phase!=Phase.READY || !remote.value.capabilities.pointer)return
         if(!commands.trySend(Request(p,click=true)).isSuccess)notice.value=strings.getString(R.string.status_please_wait_for_the_previous_command)
     }
+    fun stopHold(token:Any) { holds.stop(token) }
+    fun stopHolds() { holds.stop() }
+
+    fun startVoice() {
+        val p=provider as? AndroidTvProvider ?: return
+        if(!foreground || remote.value.phase!=Phase.READY || !remote.value.capabilities.voice || voiceJob?.isActive==true)return
+        voiceBusy.value=true
+        val job=viewModelScope.launch {
+            var session:Long?=null
+            try {
+                val activeSession=p.startVoice()
+                session=activeSession
+                if(provider!==p || !foreground)throw CancellationException("TV connection changed")
+                AndroidVoiceCapture().record { samples ->
+                    ensureActive()
+                    if(provider!==p || remote.value.phase!=Phase.READY)throw CancellationException("TV connection changed")
+                    p.sendVoiceChunk(activeSession,samples)
+                }
+            } catch(e:TimeoutCancellationException) {
+                notice.value=strings.getString(R.string.status_voice_start_failed)
+            } catch(e:CancellationException) { throw e }
+            catch(e:SecurityException) { notice.value=strings.getString(R.string.status_voice_permission_denied) }
+            catch(_:Exception) { notice.value=strings.getString(R.string.status_voice_start_failed) }
+            finally {
+                val sessionToEnd=session
+                if(sessionToEnd!=null)withContext(NonCancellable) { runCatching { p.endVoice(sessionToEnd) } }
+                voiceBusy.value=false
+                if(voiceJob===currentCoroutineContext()[Job])voiceJob=null
+            }
+        }
+        voiceJob=job
+    }
+    fun stopVoice() { voiceJob?.cancel() }
+
     fun launchApp(shortcut:AppShortcut) {
         val p=provider ?: return
         if(remote.value.phase!=Phase.READY || !remote.value.capabilities.apps || !shortcut.isValid())return
@@ -311,14 +297,15 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
         }
     }
     fun bonded():List<TvDevice> = BluetoothProvider(getApplication()).bonded()
-    fun pause() { foreground=false;stopVoice();setupProvider?.disconnect(); holds.stop();stopMotion(); while(commands.tryReceive().isSuccess) { }; retry?.cancel(); connection?.cancel(); observation?.cancel(); provider?.disconnect(); remote.value=RemoteState(Phase.DISCONNECTED,"Connection paused while OpenTV-Remote is in the background",messageRes=R.string.status_connection_paused_while_opentv_remote_is_in_the_background); discovery.stop() }
+    fun pause() { stopVoice();foreground=false;setupProvider?.disconnect(); holds.stop();stopMotion(); while(commands.tryReceive().isSuccess) { }; retry?.cancel(); connection?.cancel(); observation?.cancel(); provider?.disconnect(); remote.value=RemoteState(Phase.DISCONNECTED,"Connection paused while OpenTV-Remote is in the background",messageRes=R.string.status_connection_paused_while_opentv_remote_is_in_the_background); discovery.stop() }
     fun resume() { foreground=true;
         setupProvider?.let { setup ->
-            runCatching { setup.resumePairing() }.onFailure { bluetoothSetup.value=RemoteState(Phase.ERROR,"Could not restore phone HID. Check Nearby devices permission, then retry.",messageRes=R.string.status_could_not_restore_phone_hid_check_nearby_devices_permission_then) }
+            runCatching { setup.resumePairing() }.onFailure { bluetoothSetup.value=RemoteState(Phase.ERROR,"Could not restore phone HID. Check Nearby devices permission, then retry setup.",messageRes=R.string.status_could_not_restore_phone_hid_check_nearby_devices_permission_then) }
+            // Keep the pairing sheet visible; reconnecting the previous TV would dispose its HID owner.
             return
         }
         if(selected.value!=null && remote.value.phase==Phase.DISCONNECTED)reconnect() }
-    override fun onCleared() { endBluetoothSetup();stopVoice();holds.stop();stopMotion(); cm.unregisterNetworkCallback(network); connection?.cancel(); observation?.cancel(); provider?.disconnect(); discovery.close(); commands.close() }
+    override fun onCleared() { stopVoice();endBluetoothSetup(); holds.stop();stopMotion(); cm.unregisterNetworkCallback(network); connection?.cancel(); observation?.cancel(); provider?.disconnect(); discovery.close(); commands.close() }
     companion object {
         fun limitation(p:Platform)=when(p) {
             Platform.ROKU -> R.string.status_roku_currently_prohibits_ecp_commands_from_third_party_mobile_pla
