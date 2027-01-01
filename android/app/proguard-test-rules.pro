@@ -10,3 +10,8 @@
 # bridge generated for InfiniteAnimationPolicy. Keep it in the instrumentation APK too.
 -keep interface androidx.compose.ui.platform.InfiniteAnimationPolicy { *; }
 -keep class androidx.compose.ui.platform.InfiniteAnimationPolicy$DefaultImpls { *; }
+
+# AndroidX Test Core exposes ListenableFuture in public method signatures.
+# R8 may remove this compile-time dependency because the app does not call it directly,
+# but AndroidX Test resolves it when the instrumentation runtime loads those classes.
+-keep interface com.google.common.util.concurrent.ListenableFuture { *; }

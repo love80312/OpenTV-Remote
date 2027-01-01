@@ -57,6 +57,8 @@ dependencies {
     androidTestImplementation("com.google.errorprone:error_prone_annotations:2.54.0")
     // AndroidX Test uses Kotlin lazy APIs from the instrumentation process.
     androidTestImplementation("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
+    // AndroidX Test Core exposes ListenableFuture in its public API; include the minimal interface at runtime.
+    androidTestImplementation("com.google.guava:listenablefuture:1.0")
 }
 
 // Preset fixture changes must invalidate unit-test results even when Kotlin source is unchanged.
