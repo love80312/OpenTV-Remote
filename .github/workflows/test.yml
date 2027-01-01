@@ -1,4 +1,4 @@
-name: 測試版 APK
+name: OpenTV-Remote 測試版 APK
 
 on:
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
       - name: Run Android unit tests
         run: |
           chmod +x ./android/gradlew
-          ./android/gradlew -p android testDebugUnitTest
+          ./android/gradlew -p android clean testDebugUnitTest
 
       - name: Enable KVM for Android Emulator
         run: |
@@ -46,15 +46,28 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: ./android/gradlew -p android connectedDebugAndroidTest
 
-      - name: Build Android debug APK
+      - name: Build isolated test APK
+        shell: bash
         run: |
+          set -euo pipefail
           ./android/gradlew -p android assembleDebug
           mkdir -p build/test-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk build/test-apk/opentv-remote-debug.apk
+          apk_path="build/test-apk/OpenTV-Remote-Test.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk_path"
+          apk_sha256="$(sha256sum "$apk_path" | cut -d ' ' -f 1)"
+          {
+            echo '## 測試版 APK 已完成'
+            echo
+            echo '- 檔案：`OpenTV-Remote-Test.apk`'
+            echo '- Android 套件 ID：`com.luma.remote.test`'
+            echo '- App 顯示名稱：`OpenTV-Remote 測試版`'
+            echo "- SHA-256：`$apk_sha256`"
+            echo '- 請在本次工作流程下方的 Artifact 區塊下載 APK；此 Artifact 不會包成 ZIP。'
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload test APK
+      - name: Upload standalone APK
         uses: actions/upload-artifact@v7
         with:
-          name: opentv-remote-test-apk
-          path: build/test-apk/
+          path: build/test-apk/OpenTV-Remote-Test.apk
+          archive: false
           retention-days: 7
