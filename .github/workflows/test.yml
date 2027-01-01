@@ -52,9 +52,26 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo 'Android Lint 失敗，但找不到完整 lint-results-debug.txt 報告。'
-            echo 'Android Lint 失敗，但找不到完整 lint-results-debug.txt 報告。' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Android Lint 失敗，但找不到完整 lint-results-debug.txt 報告。' | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Capture AndroidX Test dependency diagnostics
+        id: dependency-diagnostics
+        if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/diagnostics
+          ./android/gradlew -p android :app:dependencies \
+            --configuration debugAndroidTestRuntimeClasspath --console=plain \
+            > build/diagnostics/debugAndroidTestRuntimeClasspath.txt
+          ./android/gradlew -p android :app:dependencyInsight \
+            --configuration debugAndroidTestRuntimeClasspath \
+            --dependency listenablefuture --console=plain \
+            > build/diagnostics/listenablefuture-dependencyInsight.txt
+          ./android/gradlew -p android :app:dependencies \
+            --configuration debugRuntimeClasspath --console=plain \
+            > build/diagnostics/debugRuntimeClasspath.txt
 
       - name: Enable KVM for Android Emulator
         if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
@@ -62,6 +79,22 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+
+      - name: Verify Debug UI-test task graph has no R8 shrinking
+        id: debug-task-graph
+        if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/diagnostics
+          task_graph="build/diagnostics/connectedDebugAndroidTest-task-graph.txt"
+          ./android/gradlew -p android :app:connectedDebugAndroidTest --dry-run --console=plain > "$task_graph"
+          if grep -Eiq 'minifyDebug[^[:space:]]*WithR8|shrinkDebug' "$task_graph"; then
+            echo '::error::Debug UI-test task graph still contains R8 or resource shrinking tasks.'
+            cat "$task_graph"
+            exit 1
+          fi
+          echo 'Debug UI-test task graph contains no R8/resource-shrinking tasks.'
 
       - name: Run Android UI tests on emulator
         id: ui-tests
@@ -86,7 +119,17 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      - name: Build isolated test APK
+      - name: Upload dependency and task-graph diagnostics
+        if: ${{ always() && !cancelled() && steps.dependency-diagnostics.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/diagnostics/*.txt
+          archive: false
+          name: OpenTV-Remote-Build-Diagnostics
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Build isolated Debug test APK
         id: build-apk
         if: ${{ always() && !cancelled() && steps.unit-tests.outcome == 'success' }}
         shell: bash
@@ -96,26 +139,44 @@ jobs:
           mkdir -p build/test-apk
           apk_path="build/test-apk/OpenTV-Remote-Test.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$apk_path"
+          test -s "$apk_path"
           apk_sha256="$(sha256sum "$apk_path" | cut -d ' ' -f 1)"
-          ui_test_result="${{ steps.ui-tests.outcome }}"
-          lint_result="${{ steps.android-lint.outcome }}"
-          {
-            echo '## 測試版 APK 已完成'
-            echo
-            echo '- 檔案：`OpenTV-Remote-Test.apk`'
-            echo '- Android 套件 ID：`com.luma.remote.test`'
-            echo '- App 顯示名稱：`OpenTV-Remote 測試版`'
-            printf -- '- SHA-256：`%s`\n' "$apk_sha256"
-            printf -- '- Android lint 結果：`%s`\n' "$lint_result"
-            printf -- '- Android UI 測試結果：`%s`\n' "$ui_test_result"
-            echo '- 若 lint 或 UI 測試失敗，請先查看同一工作流程的測試記錄；APK 僅供診斷，不代表測試通過。'
-            echo '- 請在本次工作流程下方的 Artifact 區塊下載 APK；此 Artifact 不會包成 ZIP。'
-          } >> "$GITHUB_STEP_SUMMARY"
+          apk_size="$(stat -c '%s' "$apk_path")"
+          echo "sha256=$apk_sha256" >> "$GITHUB_OUTPUT"
+          echo "size=$apk_size" >> "$GITHUB_OUTPUT"
 
-      - name: Upload standalone APK
+      - name: Upload standalone Debug test APK
         if: ${{ always() && !cancelled() && steps.build-apk.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           path: build/test-apk/OpenTV-Remote-Test.apk
           archive: false
           retention-days: 7
+
+      - name: Verify optimized Release variant
+        id: release-build
+        if: ${{ always() && !cancelled() && steps.unit-tests.outcome == 'success' }}
+        run: ./android/gradlew -p android assembleRelease
+
+      - name: Write workflow summary
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          {
+            echo '## OpenTV-Remote 測試版建置結果'
+            echo
+            printf -- '- Unit tests：`%s`\n' '${{ steps.unit-tests.outcome }}'
+            printf -- '- Android lint：`%s`\n' '${{ steps.android-lint.outcome }}'
+            printf -- '- Debug UI tests：`%s`\n' '${{ steps.ui-tests.outcome }}'
+            printf -- '- Debug APK：`%s`\n' '${{ steps.build-apk.outcome }}'
+            printf -- '- Release R8/resource-shrink check：`%s`\n' '${{ steps.release-build.outcome }}'
+            if [[ '${{ steps.build-apk.outcome }}' == 'success' ]]; then
+              echo '- APK：`OpenTV-Remote-Test.apk`'
+              echo '- Package ID：`com.luma.remote.test`'
+              echo '- SHA-256：`${{ steps.build-apk.outputs.sha256 }}`'
+              echo '- Size：`${{ steps.build-apk.outputs.size }}` bytes'
+              echo '- Android Gradle 使用預設 Debug 簽章；不需要自訂 Keystore 或 GitHub Secrets。'
+              echo '- 若後續執行的 Debug 簽章不同，安裝新版前可能需要先移除舊測試版；正式版套件不受影響。'
+              echo '- 即使 UI 測試失敗，診斷用 APK 仍可能產生；請先檢查上方測試結果。'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
