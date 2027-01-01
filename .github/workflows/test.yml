@@ -96,6 +96,44 @@ jobs:
           fi
           echo 'Debug UI-test task graph contains no R8/resource-shrinking tasks.'
 
+      - name: Build optimized private test APK
+        id: build-apk
+        if: ${{ always() && !cancelled() && steps.unit-tests.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./android/gradlew -p android assembleRelease
+          mkdir -p build/test-apk
+          apk_path="build/test-apk/OpenTV-Remote-Test.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk_path"
+          test -s "$apk_path"
+
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
+          aapt="$(find "$sdk_root/build-tools" -type f -name aapt -print | sort -V | tail -n 1)"
+          test -x "$apksigner"
+          test -x "$aapt"
+
+          # Verify that the optimized Release variant is signed and still has the test-only ID.
+          signing_report="$("$apksigner" verify --verbose --print-certs "$apk_path")"
+          printf '%s\n' "$signing_report"
+          package_id="$("$aapt" dump badging "$apk_path" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
+          test "$package_id" = "com.luma.remote.test"
+
+          apk_sha256="$(sha256sum "$apk_path" | cut -d ' ' -f 1)"
+          apk_size="$(stat -c '%s' "$apk_path")"
+          apk_size_mib="$(awk -v bytes="$apk_size" 'BEGIN { printf "%.2f", bytes / 1048576 }')"
+          baseline_debug_bytes=68469238
+          reduction_pct="$(awk -v before="$baseline_debug_bytes" -v after="$apk_size" 'BEGIN { printf "%.1f", (before - after) * 100 / before }')"
+          cert_sha256="$(printf '%s\n' "$signing_report" | sed -n 's/.*certificate SHA-256 digest: //p' | head -n 1)"
+          echo "sha256=$apk_sha256" >> "$GITHUB_OUTPUT"
+          echo "size=$apk_size" >> "$GITHUB_OUTPUT"
+          echo "size_mib=$apk_size_mib" >> "$GITHUB_OUTPUT"
+          echo "reduction_pct=$reduction_pct" >> "$GITHUB_OUTPUT"
+          echo "package_id=$package_id" >> "$GITHUB_OUTPUT"
+          echo "certificate_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
+          echo "Optimized private test APK: $apk_size bytes ($apk_size_mib MiB; ${reduction_pct}% smaller than Run #33 Debug APK)"
+
       - name: Run Android UI tests on emulator
         id: ui-tests
         if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
@@ -107,7 +145,24 @@ jobs:
           profile: pixel_7_pro
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: ./android/gradlew -p android connectedDebugAndroidTest
+          script: |
+            set -euo pipefail
+            ./android/gradlew -p android connectedDebugAndroidTest
+
+            # After instrumentation tests finish, replace the unshrunk Debug install with
+            # the optimized APK using the same default Debug certificate and test package ID.
+            optimized_apk="android/app/build/outputs/apk/release/app-release.apk"
+            if [[ -s "$optimized_apk" ]]; then
+              adb install -r "$optimized_apk"
+              adb shell am force-stop com.luma.remote.test
+              adb shell am start -W -n com.luma.remote.test/com.luma.remote.MainActivity
+              sleep 2
+              process_id="$(adb shell pidof com.luma.remote.test | tr -d '\r')"
+              test -n "$process_id"
+              echo "Optimized Release APK installed and launched successfully (PID $process_id)."
+            else
+              echo 'Optimized APK was not built; skipped the install smoke test.'
+            fi
 
       - name: Upload Android UI test APK for diagnostics
         if: ${{ always() && !cancelled() && steps.ui-tests.outcome == 'failure' }}
@@ -124,60 +179,40 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: build/diagnostics/*.txt
-          # This step uploads four diagnostic files, so it must create a ZIP archive.
           archive: true
           name: OpenTV-Remote-Build-Diagnostics
           retention-days: 7
           if-no-files-found: warn
 
-      - name: Build isolated Debug test APK
-        id: build-apk
-        if: ${{ always() && !cancelled() && steps.unit-tests.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./android/gradlew -p android assembleDebug
-          mkdir -p build/test-apk
-          apk_path="build/test-apk/OpenTV-Remote-Test.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk_path"
-          test -s "$apk_path"
-          apk_sha256="$(sha256sum "$apk_path" | cut -d ' ' -f 1)"
-          apk_size="$(stat -c '%s' "$apk_path")"
-          echo "sha256=$apk_sha256" >> "$GITHUB_OUTPUT"
-          echo "size=$apk_size" >> "$GITHUB_OUTPUT"
-
-      - name: Upload standalone Debug test APK
+      - name: Upload standalone optimized test APK
         if: ${{ always() && !cancelled() && steps.build-apk.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           path: build/test-apk/OpenTV-Remote-Test.apk
           archive: false
+          name: OpenTV-Remote-Test.apk
           retention-days: 7
-
-      - name: Verify optimized Release variant
-        id: release-build
-        if: ${{ always() && !cancelled() && steps.unit-tests.outcome == 'success' }}
-        run: ./android/gradlew -p android assembleRelease
 
       - name: Write workflow summary
         if: ${{ always() && !cancelled() }}
         shell: bash
         run: |
           {
-            echo '## OpenTV-Remote 測試版建置結果'
+            echo '## OpenTV-Remote 私人測試 APK 建置結果'
             echo
             printf -- '- Unit tests：`%s`\n' '${{ steps.unit-tests.outcome }}'
             printf -- '- Android lint：`%s`\n' '${{ steps.android-lint.outcome }}'
             printf -- '- Debug UI tests：`%s`\n' '${{ steps.ui-tests.outcome }}'
-            printf -- '- Debug APK：`%s`\n' '${{ steps.build-apk.outcome }}'
-            printf -- '- Release R8/resource-shrink check：`%s`\n' '${{ steps.release-build.outcome }}'
+            printf -- '- Optimized private APK：`%s`\n' '${{ steps.build-apk.outcome }}'
             if [[ '${{ steps.build-apk.outcome }}' == 'success' ]]; then
               echo '- APK：`OpenTV-Remote-Test.apk`'
-              echo '- Package ID：`com.luma.remote.test`'
-              echo '- SHA-256：`${{ steps.build-apk.outputs.sha256 }}`'
-              echo '- Size：`${{ steps.build-apk.outputs.size }}` bytes'
-              echo '- Android Gradle 使用預設 Debug 簽章；不需要自訂 Keystore 或 GitHub Secrets。'
-              echo '- 若後續執行的 Debug 簽章不同，安裝新版前可能需要先移除舊測試版；正式版套件不受影響。'
-              echo '- 即使 UI 測試失敗，診斷用 APK 仍可能產生；請先檢查上方測試結果。'
+              printf -- '- Package ID：`%s`\n' '${{ steps.build-apk.outputs.package_id }}'
+              printf -- '- Size：`%s MiB (%s bytes)`\n' '${{ steps.build-apk.outputs.size_mib }}' '${{ steps.build-apk.outputs.size }}'
+              printf -- '- Compared with Run #33 Debug APK (65.30 MiB)：`%s%% smaller`\n' '${{ steps.build-apk.outputs.reduction_pct }}'
+              printf -- '- SHA-256：`%s`\n' '${{ steps.build-apk.outputs.sha256 }}'
+              printf -- '- Debug signing certificate SHA-256：`%s`\n' '${{ steps.build-apk.outputs.certificate_sha256 }}'
+              echo '- APK uses the Gradle default Debug signing key; no custom keystore or GitHub Secrets are required.'
+              echo '- Debug/AndroidTest APKs remain unshrunk for emulator testing; only this downloadable APK uses R8 and resource shrinking.'
+              echo '- A different temporary runner Debug certificate may require uninstalling the old test app before updating. The main app package is unaffected.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
