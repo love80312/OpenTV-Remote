@@ -63,14 +63,15 @@ jobs:
           apk_path="build/test-apk/OpenTV-Remote-Test.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$apk_path"
           apk_sha256="$(sha256sum "$apk_path" | cut -d ' ' -f 1)"
+          ui_test_result="${{ steps.ui-tests.outcome }}"
           {
             echo '## 測試版 APK 已完成'
             echo
             echo '- 檔案：`OpenTV-Remote-Test.apk`'
             echo '- Android 套件 ID：`com.luma.remote.test`'
             echo '- App 顯示名稱：`OpenTV-Remote 測試版`'
-            echo "- SHA-256：`$apk_sha256`"
-            echo "- Android UI 測試結果：`${{ steps.ui-tests.outcome }}`"
+            printf -- '- SHA-256：`%s`\n' "$apk_sha256"
+            printf -- '- Android UI 測試結果：`%s`\n' "$ui_test_result"
             echo '- 若 UI 測試失敗，請先查看同一工作流程的測試記錄；APK 僅供診斷，不代表測試通過。'
             echo '- 請在本次工作流程下方的 Artifact 區塊下載 APK；此 Artifact 不會包成 ZIP。'
           } >> "$GITHUB_STEP_SUMMARY"
