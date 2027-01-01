@@ -23,19 +23,27 @@ class HoldRepeaterTest {
             withTimeout(2000) {nextDown.await()};repeater.stop()
         } finally {allowRelease.complete(Unit);scope.cancel()}
     }
-    @Test fun tapOnlyOkNeverRepeatsEvenWhenHeld()=runBlocking {
+
+    @Test fun tapOrHoldKeysNeverEnterAutoRepeatSet()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         try {
             val count=java.util.concurrent.atomic.AtomicInteger()
             val repeater=HoldRepeater(scope,5,5)
             repeater.start(Any(),{true},repeat=false) {count.incrementAndGet()}
-            delay(100);assertEquals(1,count.get());repeater.stop()
+            delay(100)
+            assertEquals(1,count.get())
+            repeater.stop()
+
             assertTrue(Command.OK in pressCommands)
             assertFalse(Command.OK in repeatingCommands)
             assertTrue(Command.OK in AndroidTvProtocol.heldCommands)
-            assertFalse(Command.POWER in pressCommands)
+
+            assertTrue(Command.POWER in pressCommands)
+            assertFalse(Command.POWER in repeatingCommands)
+            assertTrue(Command.POWER in AndroidTvProtocol.heldCommands)
         } finally {scope.cancel()}
     }
+
     @Test fun releaseThenNewPressWaitsForPendingNativeUp()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         val allowRelease=CompletableDeferred<Unit>()
@@ -52,6 +60,7 @@ class HoldRepeaterTest {
             withTimeout(2000) {nextDown.await()};repeater.stop()
         } finally {allowRelease.complete(Unit);scope.cancel()}
     }
+
     @Test fun nativeHoldHasOneDownAndOneUpWithoutShortRepeat()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         try {
@@ -63,6 +72,7 @@ class HoldRepeaterTest {
             repeater.stop(token);withTimeout(2000) { up.await() };assertEquals(listOf("down","up"),events.toList())
         } finally {scope.cancel()}
     }
+
     @Test fun nativeReplacementWaitsForOldReleaseAndIgnoresStaleOwner()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         try {
@@ -87,6 +97,7 @@ class HoldRepeaterTest {
             withTimeout(2000) {failed.await();released.await()}
         } finally {scope.cancel()}
     }
+
     @Test fun repeatsThenStopsOnRelease()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         try {
@@ -98,6 +109,7 @@ class HoldRepeaterTest {
             delay(40);val stopped=count.get();delay(70);assertEquals(stopped,count.get())
         } finally { scope.cancel() }
     }
+
     @Test fun slowSendDoesNotQueueAndOldReleaseCannotStopNewHold()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         try {
@@ -109,6 +121,7 @@ class HoldRepeaterTest {
             delay(80);assertEquals(1,count.get());repeat.stop(current)
         } finally { scope.cancel() }
     }
+
     @Test fun lossOfReadinessStopsFurtherCommands()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         try {
@@ -118,6 +131,7 @@ class HoldRepeaterTest {
             withTimeout(2000) { first.await() };delay(100);assertEquals(1,count.get())
         } finally { scope.cancel() }
     }
+
     @Test fun navigationVolumeChannelsAndSeekRepeat() {
         assertEquals(11,repeatingCommands.size)
         assertTrue(Command.DELETE in repeatingCommands)
@@ -126,6 +140,7 @@ class HoldRepeaterTest {
         assertFalse(Command.OK in repeatingCommands);assertFalse(Command.HOME in repeatingCommands)
         assertFalse(Command.BACK in repeatingCommands);assertFalse(Command.POWER in repeatingCommands)
     }
+
     @Test fun seekCanUseSlowerRepeatInterval()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         try {
@@ -134,7 +149,6 @@ class HoldRepeaterTest {
             repeat.start(Any(),{true},repeatInterval=60) { count++;if(count==3)third.complete(Unit) }
             withTimeout(2000) { third.await() };repeat.stop()
             assertTrue("Seek interval override was ignored",(System.nanoTime()-start)/1_000_000>=70)
-        } finally { scope.cancel() }
+        } finally {scope.cancel()}
     }
-
 }
