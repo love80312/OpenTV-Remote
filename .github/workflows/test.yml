@@ -41,6 +41,9 @@ jobs:
         run: |
           report="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
           if [[ -s "$report" ]]; then
+            echo '::group::Android Lint complete report'
+            cat "$report"
+            echo '::endgroup::'
             {
               echo '## Android Lint 完整報告'
               echo
@@ -49,6 +52,7 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           else
+            echo 'Android Lint 失敗，但找不到完整 lint-results-debug.txt 報告。'
             echo 'Android Lint 失敗，但找不到完整 lint-results-debug.txt 報告。' >> "$GITHUB_STEP_SUMMARY"
           fi
 
