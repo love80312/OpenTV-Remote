@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Icon
@@ -86,6 +85,8 @@ private fun ActivityContent(vm: RemoteViewModel) {
                     }
                 }
             }
+            // weight() is available from the ColumnScope receiver here; it must not be
+            // imported as a top-level extension (that resolves to an internal declaration).
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 OpenTVApp(vm)
             }
