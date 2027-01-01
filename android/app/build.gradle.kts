@@ -2,10 +2,22 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.luma.remote"
     compileSdk = 34
-    defaultConfig { applicationId = "com.luma.remote"; minSdk = 28; targetSdk = 34; versionCode = 13; versionName = "0.9.1"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    defaultConfig {
+        applicationId = "com.luma.remote"
+        minSdk = 28
+        targetSdk = 34
+        versionCode = 13
+        versionName = "0.9.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["appLabel"] = "OpenTV-Remote"
+    }
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("debug") {
+            // Install side-by-side with the main app and make the test build obvious in the launcher.
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            manifestPlaceholders["appLabel"] = "OpenTV-Remote 測試版"
             // Keep the private test APK debuggable and preserve every locale resource.
             isMinifyEnabled = false
             isShrinkResources = false
