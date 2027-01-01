@@ -134,7 +134,7 @@ jobs:
           echo "certificate_sha256=$cert_sha256" >> "$GITHUB_OUTPUT"
           echo "Optimized private test APK: $apk_size bytes ($apk_size_mib MiB; ${reduction_pct}% smaller than Run #33 Debug APK)"
 
-      - name: Run Android UI tests on emulator
+      - name: Run Android UI tests and optimized APK smoke test
         id: ui-tests
         if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
         uses: reactivecircus/android-emulator-runner@v2.38.0
@@ -145,24 +145,9 @@ jobs:
           profile: pixel_7_pro
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
-          script: |
-            set -euo pipefail
-            ./android/gradlew -p android connectedDebugAndroidTest
-
-            # After instrumentation tests finish, replace the unshrunk Debug install with
-            # the optimized APK using the same default Debug certificate and test package ID.
-            optimized_apk="android/app/build/outputs/apk/release/app-release.apk"
-            if [[ -s "$optimized_apk" ]]; then
-              adb install -r "$optimized_apk"
-              adb shell am force-stop com.luma.remote.test
-              adb shell am start -W -n com.luma.remote.test/com.luma.remote.MainActivity
-              sleep 2
-              process_id="$(adb shell pidof com.luma.remote.test | tr -d '\r')"
-              test -n "$process_id"
-              echo "Optimized Release APK installed and launched successfully (PID $process_id)."
-            else
-              echo 'Optimized APK was not built; skipped the install smoke test.'
-            fi
+          # The action executes this input as a single shell command. Keep the invocation
+          # on one line; the helper script owns all multi-line Bash logic and error handling.
+          script: bash scripts/ci/android-emulator-tests-and-smoke.sh
 
       - name: Upload Android UI test APK for diagnostics
         if: ${{ always() && !cancelled() && steps.ui-tests.outcome == 'failure' }}
@@ -173,6 +158,16 @@ jobs:
           name: OpenTV-Remote-UI-Test-Diagnostics
           retention-days: 7
           if-no-files-found: warn
+
+      - name: Upload optimized APK smoke-test log
+        if: ${{ always() && !cancelled() && steps.ui-tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/diagnostics/optimized-private-apk-smoke-logcat.txt
+          archive: false
+          name: OpenTV-Remote-Install-Smoke-Diagnostics
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Upload dependency and task-graph diagnostics
         if: ${{ always() && !cancelled() && steps.dependency-diagnostics.outcome == 'success' }}
@@ -202,7 +197,7 @@ jobs:
             echo
             printf -- '- Unit tests：`%s`\n' '${{ steps.unit-tests.outcome }}'
             printf -- '- Android lint：`%s`\n' '${{ steps.android-lint.outcome }}'
-            printf -- '- Debug UI tests：`%s`\n' '${{ steps.ui-tests.outcome }}'
+            printf -- '- Debug UI tests + optimized APK smoke test：`%s`\n' '${{ steps.ui-tests.outcome }}'
             printf -- '- Optimized private APK：`%s`\n' '${{ steps.build-apk.outcome }}'
             if [[ '${{ steps.build-apk.outcome }}' == 'success' ]]; then
               echo '- APK：`OpenTV-Remote-Test.apk`'
