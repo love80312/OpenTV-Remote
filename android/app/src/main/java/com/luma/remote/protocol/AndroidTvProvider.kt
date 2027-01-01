@@ -43,7 +43,7 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
             override fun getClientAliases(k: String?,i: Array<out Principal>?) = arrayOf("luma")
             override fun chooseClientAlias(k: Array<out String>?,i: Array<out Principal>?,s: java.net.Socket?) = "luma"
             override fun getServerAliases(k: String?,i: Array<out Principal>?) : Array<String>? = null
-            override fun chooseServerAlias(k: String?,i: Array<out Principal>?,s: java.net.Socket?): String? = null
+            override fun chooseServerAlias(k: Array<out String>?,i: Array<out Principal>?,s: java.net.Socket?): String? = null
             override fun getCertificateChain(alias: String?) = arrayOf(identity.certificate as X509Certificate)
             override fun getPrivateKey(alias: String?) = identity.privateKey
         }
@@ -63,7 +63,13 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
     override suspend fun connect(device: TvDevice) = withContext(Dispatchers.IO) {
         disconnect(); this@AndroidTvProvider.device=device
         state.value=RemoteState(Phase.CONNECTING,"Connecting securely…",messageRes=R.string.status_connecting_securely)
-        try { if (vault.secret("pin:${device.id}") == null) startPairing(device) else startRemote(device) }
+        try {
+            if (vault.secret("pin:${device.id}") == null) startPairing(device) else startRemote(device)
+            // TLS and protobuf socket setup are blocking calls; observe cancellation
+            // immediately after they return so a late socket is closed by disconnect().
+            currentCoroutineContext().ensureActive()
+        }
+        catch(e: CancellationException) { disconnect(); throw e }
         catch(e: Exception) { disconnect(); state.value=RemoteState(Phase.ERROR,"Could not connect. Check the same Wi-Fi network and Android TV Remote Service. If the TV was reset, forget it and pair again.",messageRes=R.string.status_could_not_connect_check_the_same_wi_fi_network_and_android_tv_rem) }
     }
     private fun envelope(n: Int, b: ByteArray) = Wire.message(Wire.int(1,2),Wire.int(2,200),Wire.bytes(n,b))
@@ -90,9 +96,12 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
         require((digest[0].toInt() and 255)==code.substring(0,2).toInt(16)) { "Code does not match this TV. Check it and try again." }
         try {
             exchange(s,40,Wire.bytes(1,digest),41)
+            currentCoroutineContext().ensureActive()
             vault.putSecret("pin:${device!!.id}",fingerprint(server)); s.close(); pairingSocket=null
             startRemote(device!!)
-        } catch(e: Exception) { s.close(); pairingSocket=null; state.value=RemoteState(Phase.ERROR,"Pairing was rejected or expired. Reconnect and try again.",messageRes=R.string.status_pairing_was_rejected_or_expired_reconnect_and_try_again); throw e }
+            currentCoroutineContext().ensureActive()
+        } catch(e: CancellationException) { disconnect(); throw e }
+        catch(e: Exception) { disconnect(); state.value=RemoteState(Phase.ERROR,"Pairing was rejected or expired. Reconnect and try again.",messageRes=R.string.status_pairing_was_rejected_or_expired_reconnect_and_try_again); throw e }
     }
     private fun startRemote(tv: TvDevice) {
         val g=imeFence.nextConnection();imeConnection=g
@@ -170,31 +179,40 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
     override suspend fun text(value: String) {keyboardManual(state.value.ime.session,value)}
 
     override suspend fun startVoice():Long=withContext(Dispatchers.IO) {
-        check(state.value.phase==Phase.READY && features and 8!=0) { "This TV did not advertise voice input support." }
         val pending=CompletableDeferred<Long>()
-        synchronized(voiceLock) {
-            check(voiceStart==null && voiceSession==null) { "A voice session is already active." }
-            voiceStart=pending
-        }
         try {
-            send(AndroidTvProtocol.voiceSearch())
+            synchronized(voiceLock) {
+                check(state.value.phase==Phase.READY && features and 8!=0) { "This TV did not advertise voice input support." }
+                check(voiceStart==null && voiceSession==null) { "A voice session is already active." }
+                voiceStart=pending
+                send(AndroidTvProtocol.voiceSearch())
+            }
             // Allow slower Google TV voice services more time to allocate their session.
             val session=withTimeout(VOICE_SESSION_TIMEOUT_MS) { pending.await() }
-            send(AndroidTvProtocol.voiceBegin(session))
-            voiceSession=session
+            synchronized(voiceLock) {
+                if(voiceStart!==pending || socket==null || state.value.phase!=Phase.READY) {
+                    throw CancellationException("TV connection changed")
+                }
+                send(AndroidTvProtocol.voiceBegin(session))
+                voiceSession=session
+            }
             session
         } finally {
             synchronized(voiceLock) { if(voiceStart===pending)voiceStart=null }
         }
     }
     override suspend fun sendVoiceChunk(session:Long,samples:ByteArray)=withContext(Dispatchers.IO) {
-        check(state.value.phase==Phase.READY && voiceSession==session) { "The voice session is no longer active." }
-        send(AndroidTvProtocol.voicePayload(session,samples))
+        synchronized(voiceLock) {
+            check(state.value.phase==Phase.READY && voiceSession==session) { "The voice session is no longer active." }
+            send(AndroidTvProtocol.voicePayload(session,samples))
+        }
     }
     override suspend fun endVoice(session:Long)=withContext(Dispatchers.IO) {
-        if(voiceSession==session) {
-            voiceSession=null
-            runCatching { send(AndroidTvProtocol.voiceEnd(session)) }
+        synchronized(voiceLock) {
+            if(voiceSession==session) {
+                voiceSession=null
+                runCatching { send(AndroidTvProtocol.voiceEnd(session)) }
+            }
         }
     }
 
@@ -280,18 +298,32 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
     override fun disconnect() {
         val cancelledConnection=imeFence.nextConnection()
         imeDeadline?.cancel()
-        val waitingVoice=synchronized(voiceLock) { val pending=voiceStart;voiceStart=null;pending }
+        val (waitingVoice,voiceToEnd)=synchronized(voiceLock) {
+            val waiting=voiceStart
+            val active=voiceSession
+            voiceStart=null
+            voiceSession=null
+            state.value=RemoteState()
+            waiting to active
+        }
         waitingVoice?.cancel(CancellationException("TV disconnected"))
-        voiceSession=null
         reader?.cancel(); reader=null
         val remoteSocket=socket; val pairSocket=pairingSocket;val held=heldKey
         heldKey=null
         socket=null; pairingSocket=null
         // SSLSocket.close writes close_notify; lifecycle callbacks must never perform that I/O.
         scope.launch {
+            if(voiceToEnd!=null && remoteSocket!=null)runCatching {
+                synchronized(sendLock) { Wire.write(remoteSocket.outputStream,AndroidTvProtocol.voiceEnd(voiceToEnd)) }
+            }
             if(held!=null && remoteSocket!=null)runCatching { synchronized(sendLock) { Wire.write(remoteSocket.outputStream,AndroidTvProtocol.key(held,KeyDirection.UP)) } }
             runCatching { remoteSocket?.close() }; runCatching { pairSocket?.close() }
-            synchronized(imeLock) {if(imeFence.currentConnection()==cancelledConnection)ime.reset()} }
-        state.value=RemoteState()
+            if(imeFence.currentConnection()==cancelledConnection) {
+                synchronized(imeLock) { ime.reset() }
+                // A reader callback may have passed its generation check just before
+                // disconnect began; publish the disconnected state after socket closure too.
+                state.value=RemoteState()
+            }
+        }
     }
 }
