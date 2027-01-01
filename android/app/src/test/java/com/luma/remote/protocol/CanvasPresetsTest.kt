@@ -10,7 +10,7 @@ class CanvasPresetsTest {
     private val full=AndroidTvProtocol.capabilities(622)
     /** Runtime snapshots shared with Swift: IDs are random; key codes, geometry and app targets are contracts. */
     @Test fun builtInTemplatesMatchSharedCrossPlatformFixtures() {
-        val fixtureFile=generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+        val fixtureFile=generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
             .map { File(it,"shared/canvas-template-fixtures.json") }.first { it.isFile }
         val fixture=JSONObject(fixtureFile.readText())
         assertEquals(1,fixture.getInt("version"))
