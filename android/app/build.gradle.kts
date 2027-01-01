@@ -57,8 +57,15 @@ dependencies {
     androidTestImplementation("com.google.errorprone:error_prone_annotations:2.54.0")
     // AndroidX Test uses Kotlin lazy APIs from the instrumentation process.
     androidTestImplementation("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
-    // AndroidX Test Core exposes ListenableFuture in its public API; include the minimal interface at runtime.
-    androidTestImplementation("com.google.guava:listenablefuture:1.0")
+    // AndroidX Test Core exposes ListenableFuture in its public API. Gradle may otherwise
+    // select Guava's higher 9999.0 empty conflict-marker artifact, which contains no class.
+    // Strictly pin the real, minimal interface artifact required by the test runtime.
+    androidTestImplementation("com.google.guava:listenablefuture") {
+        version {
+            strictly("1.0")
+            because("AndroidX Test requires the actual ListenableFuture interface; the 9999.0 empty artifact omits it.")
+        }
+    }
 }
 
 // Preset fixture changes must invalidate unit-test results even when Kotlin source is unchanged.
