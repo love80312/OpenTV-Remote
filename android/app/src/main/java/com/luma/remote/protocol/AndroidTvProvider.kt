@@ -43,7 +43,7 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
             override fun getClientAliases(k: String?,i: Array<out Principal>?) = arrayOf("luma")
             override fun chooseClientAlias(k: Array<out String>?,i: Array<out Principal>?,s: java.net.Socket?) = "luma"
             override fun getServerAliases(k: String?,i: Array<out Principal>?) : Array<String>? = null
-            override fun chooseServerAlias(k: Array<out String>?,i: Array<out Principal>?,s: java.net.Socket?): String? = null
+            override fun chooseServerAlias(k: String?,i: Array<out Principal>?,s: java.net.Socket?): String? = null
             override fun getCertificateChain(alias: String?) = arrayOf(identity.certificate as X509Certificate)
             override fun getPrivateKey(alias: String?) = identity.privateKey
         }
