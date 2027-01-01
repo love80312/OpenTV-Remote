@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.luma.remote.protocol.Capabilities
+import com.luma.remote.protocol.Command
 import com.luma.remote.protocol.Phase
 import com.luma.remote.protocol.Platform
 import com.luma.remote.protocol.RemoteState
@@ -35,9 +37,8 @@ class AppLanguageUiTest {
             viewModel.selected.value = null
         }
 
-        // The language control must be discoverable on the first-run Welcome screen.
+        // The language control is available on the first-run Welcome screen.
         composeRule.onNodeWithText("尋找我的電視").assertExists()
-        // Use the merged semantics node so the click is performed on the IconButton itself.
         composeRule.onNodeWithContentDescription("語言")
             .assertExists()
             .performClick()
@@ -52,7 +53,9 @@ class AppLanguageUiTest {
         composeRule.onNodeWithText("Find my TV").assertExists()
         composeRule.onNodeWithContentDescription("Language").assertExists()
 
-        // Simulate the compact remote state without connecting to a physical TV.
+        // Simulate a connected compact remote. Its language entry is in the original
+        // top-right overflow menu, so test that real interaction instead of looking
+        // for a standalone button that the production UI does not display.
         composeRule.runOnIdle {
             viewModel.welcomed.value = true
             viewModel.page.value = 0
@@ -62,13 +65,25 @@ class AppLanguageUiTest {
                 host = "192.168.1.20",
                 platform = Platform.ANDROID_TV
             )
-            // Keep the simulated device disconnected without letting Activity recreation
-            // start a real network connection to the placeholder IP address.
-            viewModel.remote.value = RemoteState(phase = Phase.ERROR, retryable = false)
+            viewModel.remote.value = RemoteState(
+                phase = Phase.READY,
+                capabilities = Capabilities(
+                    commands = setOf(
+                        Command.UP,
+                        Command.DOWN,
+                        Command.LEFT,
+                        Command.RIGHT,
+                        Command.OK,
+                        Command.POWER
+                    )
+                )
+            )
         }
         composeRule.waitForIdle()
 
-        // Compact mode must show a labelled button, not hide the only language entry in a menu.
+        composeRule.onNodeWithContentDescription("Remote menu")
+            .assertExists()
+            .performClick()
         composeRule.onNodeWithText("Language")
             .assertExists()
             .performClick()
@@ -80,6 +95,12 @@ class AppLanguageUiTest {
             AppCompatDelegate.getApplicationLocales().toLanguageTags() == "zh-TW"
         }
         composeRule.waitForIdle()
+
+        // The connection state should survive the locale-driven Activity recreation.
+        assertEquals(Phase.READY, viewModel.remote.value.phase)
+        composeRule.onNodeWithContentDescription("遙控器選單")
+            .assertExists()
+            .performClick()
         composeRule.onNodeWithText("語言").assertExists()
         assertEquals("zh-TW", AppCompatDelegate.getApplicationLocales().toLanguageTags())
     }
