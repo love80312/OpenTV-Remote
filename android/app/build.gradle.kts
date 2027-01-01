@@ -4,7 +4,13 @@ android {
     compileSdk = 34
     defaultConfig { applicationId = "com.luma.remote"; minSdk = 28; targetSdk = 34; versionCode = 13; versionName = "0.9.1"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true; buildConfig = true }
-    buildTypes { getByName("debug") { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+    buildTypes {
+        getByName("debug") {
+            // Keep the private test APK debuggable and preserve every locale resource.
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") }
