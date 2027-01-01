@@ -224,7 +224,7 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
                 val activeSession=p.startVoice()
                 session=activeSession
                 if(provider!==p || !foreground)throw CancellationException("TV connection changed")
-                AndroidVoiceCapture().record { samples ->
+                AndroidVoiceCapture().record(getApplication<Application>()) { samples ->
                     ensureActive()
                     if(provider!==p || remote.value.phase!=Phase.READY)throw CancellationException("TV connection changed")
                     p.sendVoiceChunk(activeSession,samples)

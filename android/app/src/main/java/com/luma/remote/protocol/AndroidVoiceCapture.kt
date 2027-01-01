@@ -1,8 +1,12 @@
 package com.luma.remote.protocol
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -12,36 +16,12 @@ import kotlinx.coroutines.withContext
 
 /** Captures mono 8 kHz, 16-bit PCM and emits protocol-sized voice packets. */
 internal class AndroidVoiceCapture {
-    private fun createRecorder(sampleRate: Int, minBuffer: Int, packetSize: Int): AudioRecord {
-        fun create(source: Int) = AudioRecord.Builder()
-            .setAudioSource(source)
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(maxOf(minBuffer, packetSize * 4))
-            .build()
-
-        // VOICE_RECOGNITION is tuned for speech capture. A few device audio HALs
-        // reject it for 8 kHz; fall back to MIC rather than disabling voice control.
-        val speechRecorder = runCatching {
-            create(MediaRecorder.AudioSource.VOICE_RECOGNITION)
-        }.getOrNull()
-        if (speechRecorder?.state == AudioRecord.STATE_INITIALIZED) return speechRecorder
-        speechRecorder?.release()
-
-        return create(MediaRecorder.AudioSource.MIC).also { recorder ->
-            check(recorder.state == AudioRecord.STATE_INITIALIZED) {
-                recorder.release()
-                "Could not initialize microphone recording."
-            }
+    suspend fun record(context: Context, onChunk: suspend (ByteArray) -> Unit) = withContext(Dispatchers.IO) {
+        // Re-check at the point of use. The permission can be revoked after the UI check.
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("RECORD_AUDIO permission is not granted.")
         }
-    }
 
-    suspend fun record(onChunk: suspend (ByteArray) -> Unit) = withContext(Dispatchers.IO) {
         val sampleRate = 8_000
         val packetSize = 8 * 1024 // Remote v2 receivers require at least 8 KiB per sample packet.
         val minBuffer = AudioRecord.getMinBufferSize(
@@ -51,14 +31,59 @@ internal class AndroidVoiceCapture {
         )
         check(minBuffer > 0) { "The microphone does not support 8 kHz mono PCM recording." }
 
-        val recorder = createRecorder(sampleRate, minBuffer, packetSize)
+        val audioFormat = AudioFormat.Builder()
+            .setSampleRate(sampleRate)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+        val bufferSize = maxOf(minBuffer, packetSize * 4)
+
+        var recorder: AudioRecord? = null
         val packet = ByteArray(packetSize)
         val readBuffer = ByteArray(packetSize / 2)
         var packetFilled = 0
+        var flushTail = true
+
         try {
-            recorder.startRecording()
+            // Prefer the speech-tuned source. Fall back only when the source is unsupported;
+            // never swallow a permission failure and retry with a different audio source.
+            val speechRecorder = try {
+                AudioRecord.Builder()
+                    .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(bufferSize)
+                    .build()
+            } catch (error: SecurityException) {
+                throw error
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+
+            if (speechRecorder?.state == AudioRecord.STATE_INITIALIZED) {
+                recorder = speechRecorder
+            } else {
+                speechRecorder?.release()
+                val fallbackRecorder = AudioRecord.Builder()
+                    .setAudioSource(MediaRecorder.AudioSource.MIC)
+                    .setAudioFormat(audioFormat)
+                    .setBufferSizeInBytes(bufferSize)
+                    .build()
+                if (fallbackRecorder.state != AudioRecord.STATE_INITIALIZED) {
+                    fallbackRecorder.release()
+                    error("Could not initialize microphone recording.")
+                }
+                recorder = fallbackRecorder
+            }
+
+            val activeRecorder = checkNotNull(recorder)
+            activeRecorder.startRecording()
             while (currentCoroutineContext().isActive) {
-                val count = recorder.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_NON_BLOCKING)
+                val count = activeRecorder.read(
+                    readBuffer,
+                    0,
+                    readBuffer.size,
+                    AudioRecord.READ_NON_BLOCKING
+                )
                 when {
                     count > 0 -> {
                         var offset = 0
@@ -77,17 +102,23 @@ internal class AndroidVoiceCapture {
                     else -> error("Microphone read failed ($count).")
                 }
             }
+        } catch (error: SecurityException) {
+            // Do not forward buffered microphone data after a runtime permission revocation.
+            flushTail = false
+            throw error
         } finally {
-            if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                runCatching { recorder.stop() }
+            recorder?.let { activeRecorder ->
+                if (activeRecorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    runCatching { activeRecorder.stop() }
+                }
+                // Flush the final partial packet as silence-padded PCM when the user stops.
+                if (flushTail && packetFilled > 0) {
+                    val tail = ByteArray(packetSize)
+                    packet.copyInto(tail, 0, 0, packetFilled)
+                    withContext(NonCancellable) { runCatching { onChunk(tail) } }
+                }
+                activeRecorder.release()
             }
-            // Flush the final partial packet as silence-padded PCM when the user stops.
-            if (packetFilled > 0) {
-                val tail = ByteArray(packetSize)
-                packet.copyInto(tail, 0, 0, packetFilled)
-                withContext(NonCancellable) { runCatching { onChunk(tail) } }
-            }
-            recorder.release()
         }
     }
 }

@@ -11,6 +11,11 @@
 -keep interface kotlinx.coroutines.CompletableJob { *; }
 -keep class kotlinx.coroutines.JobImpl { *; }
 
+# Compose UI-test also references this core coroutine interface across the
+# separate instrumentation APK boundary. Keep the declaration and its methods
+# in the target APK so the test runtime can resolve it.
+-keep interface kotlinx.coroutines.DelayWithTimeoutDiagnostics { *; }
+
 -dontwarn javax.naming.**
 -dontwarn javax.mail.**
 -dontwarn javax.activation.**
