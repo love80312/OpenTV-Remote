@@ -35,6 +35,23 @@ jobs:
         if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
         run: ./android/gradlew -p android lintDebug
 
+      - name: Publish full Android lint report
+        if: ${{ always() && !cancelled() && steps.android-lint.outcome == 'failure' }}
+        shell: bash
+        run: |
+          report="android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt"
+          if [[ -s "$report" ]]; then
+            {
+              echo '## Android Lint 完整報告'
+              echo
+              echo '```text'
+              cat "$report"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Android Lint 失敗，但找不到完整 lint-results-debug.txt 報告。' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Enable KVM for Android Emulator
         if: ${{ !cancelled() && steps.unit-tests.outcome == 'success' }}
         run: |
