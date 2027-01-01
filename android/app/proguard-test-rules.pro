@@ -1,3 +1,7 @@
 # androidx.test:monitor loads kotlin.LazyKt from the instrumentation runtime.
 # Keep only the reflectively loaded facade instead of retaining the whole Kotlin package.
 -keep class kotlin.LazyKt { *; }
+
+# Compose UI-test's UnconfinedTestDispatcher references Kotlin time classes.
+# Retain these in the separately shrunk instrumentation APK as well.
+-keep class kotlin.time.** { *; }

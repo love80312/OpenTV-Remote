@@ -16,6 +16,10 @@
 # in the target APK so the test runtime can resolve it.
 -keep interface kotlinx.coroutines.DelayWithTimeoutDiagnostics { *; }
 
+# AndroidX Compose UI tests use Kotlin time APIs from the instrumentation runtime.
+# R8 otherwise removes stdlib types that production app code does not call directly.
+-keep class kotlin.time.** { *; }
+
 -dontwarn javax.naming.**
 -dontwarn javax.mail.**
 -dontwarn javax.activation.**
