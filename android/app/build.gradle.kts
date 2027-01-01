@@ -53,6 +53,8 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     // AndroidX test internals reference these annotations during R8 instrumentation-test shrinking.
     androidTestImplementation("com.google.errorprone:error_prone_annotations:2.54.0")
+    // androidx.test:monitor uses Kotlin APIs but does not declare kotlin-stdlib at runtime.
+    androidTestRuntimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
 }
 
 // Preset fixture changes must invalidate unit-test results even when Kotlin source is unchanged.
