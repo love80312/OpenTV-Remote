@@ -20,6 +20,12 @@
 # R8 otherwise removes stdlib types that production app code does not call directly.
 -keep class kotlin.time.** { *; }
 
+# Compose UI-test's AndroidComposeUiTestEnvironment references the compatibility
+# bridge generated for InfiniteAnimationPolicy across the target/test APK boundary.
+# Preserve the interface and its generated DefaultImpls class in the target APK.
+-keep interface androidx.compose.ui.platform.InfiniteAnimationPolicy { *; }
+-keep class androidx.compose.ui.platform.InfiniteAnimationPolicy$DefaultImpls { *; }
+
 -dontwarn javax.naming.**
 -dontwarn javax.mail.**
 -dontwarn javax.activation.**

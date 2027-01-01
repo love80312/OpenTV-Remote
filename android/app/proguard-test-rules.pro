@@ -5,3 +5,8 @@
 # Compose UI-test's UnconfinedTestDispatcher references Kotlin time classes.
 # Retain these in the separately shrunk instrumentation APK as well.
 -keep class kotlin.time.** { *; }
+
+# Compose UI-test's AndroidComposeUiTestEnvironment references the compatibility
+# bridge generated for InfiniteAnimationPolicy. Keep it in the instrumentation APK too.
+-keep interface androidx.compose.ui.platform.InfiniteAnimationPolicy { *; }
+-keep class androidx.compose.ui.platform.InfiniteAnimationPolicy$DefaultImpls { *; }
