@@ -124,7 +124,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: build/diagnostics/*.txt
-          archive: false
+          # This step uploads four diagnostic files, so it must create a ZIP archive.
+          archive: true
           name: OpenTV-Remote-Build-Diagnostics
           retention-days: 7
           if-no-files-found: warn
