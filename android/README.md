@@ -1,14 +1,22 @@
 # Android
 
-Open this directory in Android Studio. It contains the complete existing Kotlin / Jetpack Compose app, Gradle wrapper and unit tests. The application ID remains `com.luma.remote`; moving source files does not reset installed TVs, pairing, layouts or appearance.
+Open this directory in Android Studio. It contains the complete existing Kotlin / Jetpack Compose app, Gradle wrapper and unit tests. The production application ID remains `com.luma.remote`; this branch's installable Debug test build uses `com.luma.remote.test` so it can be installed alongside the production app.
 
 With JDK 17 and Android SDK 34 configured, run from this directory:
 
 ```sh
-./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+./gradlew :app:testDebugUnitTest :app:connectedDebugAndroidTest :app:lintDebug :app:assembleDebug
 ```
 
 Debug output: `app/build/outputs/apk/debug/app-debug.apk`. Place any machine-specific SDK configuration in this directory's ignored `local.properties`, or set `ANDROID_HOME`.
+
+## Test APK signing and variants
+
+Android requires an APK to be signed before installation. The Debug variant uses Android Gradle's automatically generated default Debug key. No custom keystore, signing password, GitHub Secret, or manual signing step is required.
+
+The Debug test APK has application ID `com.luma.remote.test` and display name `OpenTV-Remote 測試版`. It can coexist with the production package `com.luma.remote`. GitHub-hosted runners are temporary; a later workflow run may generate a different Debug key. If Android rejects an update because the APK signature differs, uninstall the old **test** app and install the new one. This removes the test app's local data only; it does not uninstall or modify the production app.
+
+The Release variant on this branch is only a CI check for R8 and resource shrinking. It uses the isolated application ID `com.luma.remote.test.release` and is not uploaded as an installable APK. No production signing key is configured or needed for this private test workflow.
 
 The [workspace README](../README.md) contains setup and support instructions. [Shared documentation](../docs/ARCHITECTURE.md), [UI references](../docs/UI_AUDIT.md) and [test receivers](../tools/) stay outside the Android project. Run `../scripts/share-apk.sh` yourself when you want a temporary phone download URL.
 

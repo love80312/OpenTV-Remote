@@ -14,6 +14,7 @@ import com.luma.remote.protocol.Platform
 import com.luma.remote.protocol.RemoteState
 import com.luma.remote.protocol.TvDevice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +37,9 @@ class AppLanguageUiTest {
             viewModel.page.value = 0
             viewModel.selected.value = null
         }
+
+        // First-run Welcome must not start network discovery before the user taps the button.
+        assertFalse("Welcome must not start TV discovery automatically", viewModel.discovery.scanning.value)
 
         // The language control is available on the first-run Welcome screen.
         composeRule.onNodeWithText("尋找我的電視").assertExists()
@@ -80,6 +84,25 @@ class AppLanguageUiTest {
             )
         }
         composeRule.waitForIdle()
+
+        // Voice input is hidden until the connected TV advertises VOICE capability.
+        val voiceLabel = composeRule.activity.getString(R.string.ui_voice)
+        composeRule.onNodeWithContentDescription(voiceLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            viewModel.remote.value = viewModel.remote.value.copy(
+                capabilities = viewModel.remote.value.capabilities.copy(voice = true)
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(voiceLabel).assertExists()
+        // Showing the control alone must not request microphone permission.
+        composeRule.runOnIdle {
+            viewModel.remote.value = viewModel.remote.value.copy(
+                capabilities = viewModel.remote.value.capabilities.copy(voice = false)
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription(voiceLabel).assertDoesNotExist()
 
         composeRule.onNodeWithContentDescription("Remote menu")
             .assertExists()

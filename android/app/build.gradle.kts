@@ -14,16 +14,25 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     buildTypes {
         getByName("debug") {
-            // Install side-by-side with the main app and make the test build obvious in the launcher.
+            // Keep this branch's installable test build separate from the production app.
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test"
             manifestPlaceholders["appLabel"] = "OpenTV-Remote 測試版"
-            // Match the main branch: keep R8 code shrinking and Android resource shrinking enabled.
+            isDebuggable = true
+            // Instrumentation tests must run against unshrunk Debug and AndroidTest APKs.
+            // This also avoids R8 removing types referenced across the two-APK test boundary.
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
+        getByName("release") {
+            // The optimized variant is only a CI check on this branch, never a production build.
+            // Give it a distinct ID so it cannot be mistaken for or replace the main app.
+            applicationIdSuffix = ".test.release"
+            versionNameSuffix = "-test-release"
+            manifestPlaceholders["appLabel"] = "OpenTV-Remote Release 檢查版"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // The instrumented test APK is also shrunk; keep the Kotlin runtime used by AndroidX Test.
-            testProguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-test-rules.pro")
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -53,13 +62,12 @@ dependencies {
     // The main implementation BOM does not assign a version to UI-test artifacts.
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    // AndroidX test internals reference these annotations during R8 instrumentation-test shrinking.
+    // AndroidX Test internals reference these annotations at runtime.
     androidTestImplementation("com.google.errorprone:error_prone_annotations:2.54.0")
-    // AndroidX Test uses Kotlin lazy APIs from the instrumentation process.
     androidTestImplementation("org.jetbrains.kotlin:kotlin-stdlib:2.0.21")
     // AndroidX Test Core exposes ListenableFuture in its public API. Gradle may otherwise
     // select Guava's higher 9999.0 empty conflict-marker artifact, which contains no class.
-    // Strictly pin the real, minimal interface artifact required by the test runtime.
+    // Strictly pin the actual interface artifact required by the instrumentation runtime.
     androidTestImplementation("com.google.guava:listenablefuture") {
         version {
             strictly("1.0")
