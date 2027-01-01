@@ -18,9 +18,10 @@ android {
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test"
             manifestPlaceholders["appLabel"] = "OpenTV-Remote 測試版"
-            // Keep the private test APK debuggable and preserve every locale resource.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // Match the main branch: keep R8 code shrinking and Android resource shrinking enabled.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
