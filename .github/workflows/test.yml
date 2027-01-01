@@ -1,4 +1,4 @@
-name: Build Private Test APK
+name: 測試版apk
 
 on:
   workflow_dispatch:
