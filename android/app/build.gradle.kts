@@ -25,11 +25,15 @@ android {
             isShrinkResources = false
         }
         getByName("release") {
-            // The optimized variant is only a CI check on this branch, never a production build.
-            // Give it a distinct ID so it cannot be mistaken for or replace the main app.
-            applicationIdSuffix = ".test.release"
-            versionNameSuffix = "-test-release"
-            manifestPlaceholders["appLabel"] = "OpenTV-Remote Release 檢查版"
+            // This is the installable, optimized private-test build, not a production release.
+            // Keep the exact same application ID as Debug so this artifact replaces the test app.
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+            manifestPlaceholders["appLabel"] = "OpenTV-Remote 測試版"
+            isDebuggable = false
+            // Android requires APK signatures even for private installation. Reuse Gradle's
+            // automatically generated Debug certificate; no custom keystore or CI secret is needed.
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
