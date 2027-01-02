@@ -59,6 +59,12 @@ internal data class ImeEdit(val session:Long,val id:Long,val imeCounter:Int,val 
     }
 }
 
+/** Common localized labels for password/PIN editors. Labels are supplied by the TV keyboard. */
+private val privateImeFieldLabelMarkers = listOf(
+    "password", "passcode", "парол", "գաղտնաբառ",
+    "密碼", "密码", "パスワード", "비밀번호"
+)
+
 /** One field/connection at a time, with one in-flight replacement and no speculative replay. */
 internal class AndroidImeSession {
     companion object { private val epochs=java.util.concurrent.atomic.AtomicLong() }
@@ -241,7 +247,8 @@ internal class AndroidImeSession {
         }
         val start=status.num(3);val end=status.num(4)
         val label=status.firstOrNull { it.number==6 }?.bytes?.toString(Charsets.UTF_8).orEmpty().lowercase()
-        val privateLabel=listOf("password","passcode","парол","գաղտնաբառ").any { label.contains(it) } || Regex("\\bpin\\b").containsMatchIn(label)
+        val privateLabel=privateImeFieldLabelMarkers.any { label.contains(it) } ||
+            Regex("\\bpin\\b").containsMatchIn(label) || label.contains("pin碼") || label.contains("pin码")
         // A protected context stays opaque even when later echoes look unmasked or omit labels.
         if(privateContext || privateLabel)return opaque(count,start,end,show)
         val raw=status.firstOrNull { it.number==2 }?.bytes

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ui_tv_backspace">Удалить последний символ</string>
+    <string name="ui_quick_fill_anime_crazy">Заполнить данные Bahamut Anime Crazy</string>
+    <string name="ui_ime_manual_enter_failed">Текст отправлен, но не удалось отправить команду Enter на телевизор.</string>
+    <string name="ui_ime_manual_submitted">Текст отправлен, затем на телевизор отправлена команда Enter.</string>
+</resources>
