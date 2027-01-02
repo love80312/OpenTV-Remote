@@ -69,6 +69,10 @@ internal class AndroidImeSession {
     private var sequence=0L
     private var imeCounter=0
     private var fieldCounter=0
+    private var imeCounterObserved=false
+    private var fieldCounterObserved=false
+    private var imeCounterAuthoritative=false
+    private var fieldCounterAuthoritative=false
     private var server:TvImeValue?=null
     private var desired:TvImeValue?=null
     private var composing=false
@@ -78,7 +82,6 @@ internal class AndroidImeSession {
     private var packageName:String?=null
     private var editorIdentity:Pair<Int,Int>?=null
     private var fieldLabel:String?=null
-    private var counterObserved=false
     private var dismissed=false
     private data class Context(val app:String?,val editor:Pair<Int,Int>?)
     private val retiredContexts=linkedSetOf<Context>()
@@ -87,8 +90,9 @@ internal class AndroidImeSession {
     private var ambiguousShow=false
     private var privateContext=false
     private var safeSelection:Pair<Int,Int>?=null
-    val snapshot:TvImeState get()=TvImeState(generation,revision,active,desired,if(privateContext)TvImeMode.PRIVATE else if(mode==TvImeMode.LIVE && (!counterObserved || liveDisabled))TvImeMode.MANUAL else mode,pending!=null,localRevision,externalVersion)
-    fun reset() { generation=epochs.incrementAndGet();revision++;localRevision=0;server=null;desired=null;pending=null;composing=false;active=false;mode=TvImeMode.UNAVAILABLE;counterObserved=false;imeCounter=0;fieldCounter=0;packageName=null;editorIdentity=null;fieldLabel=null;dismissed=false;retiredContexts.clear();retiredImeCounters.clear();liveDisabled=false;ambiguousShow=false;privateContext=false;safeSelection=null }
+    private val countersObserved:Boolean get()=imeCounterObserved && fieldCounterObserved
+    val snapshot:TvImeState get()=TvImeState(generation,revision,active,desired,if(privateContext)TvImeMode.PRIVATE else if(mode==TvImeMode.LIVE && (!countersObserved || liveDisabled))TvImeMode.MANUAL else mode,pending!=null,localRevision,externalVersion)
+    fun reset() { generation=epochs.incrementAndGet();revision++;localRevision=0;server=null;desired=null;pending=null;composing=false;active=false;mode=TvImeMode.UNAVAILABLE;imeCounterObserved=false;fieldCounterObserved=false;imeCounterAuthoritative=false;fieldCounterAuthoritative=false;imeCounter=0;fieldCounter=0;packageName=null;editorIdentity=null;fieldLabel=null;dismissed=false;retiredContexts.clear();retiredImeCounters.clear();liveDisabled=false;ambiguousShow=false;privateContext=false;safeSelection=null }
     fun detach() { generation=epochs.incrementAndGet();revision++;localRevision=0;pending=null;desired=null;server=null;composing=false;active=false;mode=TvImeMode.UNAVAILABLE;fieldLabel=null;safeSelection=null }
     fun dismiss() {detach();dismissed=true}
     fun fallback() { pending=null;composing=false;mode=if(privateContext)TvImeMode.PRIVATE else TvImeMode.MANUAL;revision++ }
@@ -108,46 +112,94 @@ internal class AndroidImeSession {
     fun canEnter(session:Long,expectedRevision:Long):Boolean = !liveDisabled && session==generation && active && !composing && pending==null && localRevision==expectedRevision && desired?.text==server?.text && mode==TvImeMode.LIVE
     fun isPending(session:Long,id:Long)=pending?.let {it.session==session && it.id==id}==true
     fun nextEdit():ImeEdit? {
-        if(liveDisabled || !active || mode!=TvImeMode.LIVE || pending!=null || !counterObserved)return null
+        if(liveDisabled || !active || mode!=TvImeMode.LIVE || pending!=null || !countersObserved)return null
         val base=server ?: return null;val target=desired ?: return null
         val change=ImeRanges.difference(base,target) ?: return null
         return ImeEdit(generation,++sequence,imeCounter,fieldCounter,change,target,localRevision).also { pending=it;revision++ }
     }
-    /** A zero batch is ambiguous on real TVs; it neither closes a field nor regresses known counters. */
+    /**
+     * KeyInject supplies the counters used in outgoing edits. BatchEdit only fills values
+     * that have not been observed yet; stale batch counters must never replace a newer value.
+     * A changed nonzero KeyInject counter retires the prior context, without guessing what
+     * undocumented AppInfo integers mean beyond the upstream sender's counter usage.
+     */
+    private fun observeImeCounter(incoming:Int):Boolean {
+        if(incoming==0) return true // Zero in app_info means "not supplied".
+        if(incoming in retiredImeCounters) return false
+        if(imeCounterObserved && incoming!=imeCounter) {
+            if(retiredImeCounters.size>=64) liveDisabled=true else retiredImeCounters+=imeCounter
+            // A new counter can restart its field counter independently. The KeyInject
+            // status below supplies the current field count when available.
+            fieldCounter=0;fieldCounterObserved=false;fieldCounterAuthoritative=false
+        }
+        imeCounter=incoming
+        imeCounterObserved=true
+        return true
+    }
+
     fun receive(fields:List<Wire.Field>):Boolean {
         var show=false
         fields.firstOrNull { it.number==21 }?.bytes?.let batchBlock@{ bytes ->
             val batch=Wire.parse(bytes)
-            val incomingIme=batch.num(1);val incomingField=batch.num(2)
-            if(incomingIme>=0 && incomingField>=0) {
+            val incomingIme=batch.firstOrNull { it.number==1 }?.numberValue?.toInt()
+            val incomingField=batch.firstOrNull { it.number==2 }?.numberValue?.toInt()
+            // Batch counters remain provisional until KeyInject/ShowRequest provides
+            // authoritative values. Keep accepting newer nonzero fallback IME counters,
+            // but never allow a later batch to overwrite values already supplied by TV
+            // context messages. Zero is only used to initialize an unknown counter.
+            if(incomingIme!=null && incomingIme>=0 && !imeCounterAuthoritative) {
                 if(incomingIme!=0 && incomingIme in retiredImeCounters)return@batchBlock
-                if(incomingIme!=0 || !counterObserved) {
-                    if(counterObserved && incomingIme!=imeCounter) {
-                        if(retiredImeCounters.size>=64)liveDisabled=true else retiredImeCounters+=imeCounter
-                        detach();dismissed=false;privateContext=false;ambiguousShow=false
-                    }
-                    imeCounter=incomingIme
+                if(incomingIme!=0 && imeCounterObserved && incomingIme!=imeCounter) {
+                    if(retiredImeCounters.size>=64)liveDisabled=true else retiredImeCounters+=imeCounter
+                    fieldCounter=0;fieldCounterObserved=false;fieldCounterAuthoritative=false
+                    detach();dismissed=false;privateContext=false;ambiguousShow=false
                 }
-                if(incomingField!=0 || !counterObserved)fieldCounter=maxOf(fieldCounter,incomingField)
-                counterObserved=true
+                if(incomingIme!=0 || !imeCounterObserved) {
+                    imeCounter=incomingIme
+                    imeCounterObserved=true
+                }
+            }
+            if(incomingField!=null && incomingField>=0 && !fieldCounterAuthoritative) {
+                if(incomingField!=0 || !fieldCounterObserved) {
+                    fieldCounter=if(fieldCounterObserved)maxOf(fieldCounter,incomingField) else incomingField
+                    fieldCounterObserved=true
+                }
             }
         }
         fields.firstOrNull { it.number==20 }?.bytes?.let appBlock@{ bytes ->
             val msg=Wire.parse(bytes);val app=msg.nested(1)
+            val incomingImeCounter=app.firstOrNull { it.number==1 }?.numberValue?.toInt()
+            val priorImeCounter=imeCounter
+            val hadImeCounter=imeCounterObserved
+            if(incomingImeCounter!=null && !observeImeCounter(incomingImeCounter))return@appBlock
+            if(incomingImeCounter!=null && incomingImeCounter!=0)imeCounterAuthoritative=true
+            val counterChanged=incomingImeCounter!=null && incomingImeCounter!=0 && hadImeCounter && incomingImeCounter!=priorImeCounter
             val incomingPackage=app.firstOrNull { it.number==12 }?.bytes?.toString(Charsets.UTF_8)
+            // Keep the existing opaque identity tuple: field 1 is the upstream counter and
+            // field 13 remains an undocumented discriminator, not a renamed input-type field.
             val incomingIdentity=if(app.any { it.number==1 } || app.any { it.number==13 })app.num(1) to app.num(13) else null
             val changed=(incomingPackage!=null && packageName!=null && incomingPackage!=packageName) || (incomingIdentity!=null && editorIdentity!=null && incomingIdentity!=editorIdentity)
-            if(changed) {
+            if(changed || counterChanged) {
                 val next=Context(incomingPackage ?: packageName,incomingIdentity ?: editorIdentity)
                 if(next in retiredContexts) {ambiguousShow=true;return@appBlock}
                 ambiguousShow=false
                 if(retiredContexts.size>=64)liveDisabled=true else retiredContexts+=Context(packageName,editorIdentity)
+                // A new editor context may have a lower field counter. Wait for its own
+                // KeyInject/ShowRequest before falling back to a later BatchEdit value.
+                fieldCounter=0;fieldCounterObserved=false;fieldCounterAuthoritative=false
                 detach();dismissed=false;privateContext=false
             }
             if(incomingPackage!=null)packageName=incomingPackage
             if(incomingIdentity!=null)editorIdentity=incomingIdentity
             val status=msg.firstOrNull { it.number==2 }?.bytes
-            if(status!=null)receiveStatus(Wire.parse(status),false)
+            if(status!=null) {
+                val statusFields=Wire.parse(status)
+                val incomingFieldCounter=statusFields.num(1)
+                if(incomingFieldCounter!=0 && (!active || !fieldCounterObserved || incomingFieldCounter>=fieldCounter)) {
+                    fieldCounterAuthoritative=true
+                }
+                receiveStatus(statusFields,false)
+            }
             else if(changed || app.isNotEmpty())detach()
         }
         fields.firstOrNull { it.number==22 }?.bytes?.let { bytes ->
@@ -160,7 +212,10 @@ internal class AndroidImeSession {
     private fun opaque(count:Int,start:Int,end:Int,show:Boolean):Boolean {
         if(!privateContext || show) {generation=epochs.incrementAndGet();localRevision=0;externalVersion++}
         privateContext=true;active=true;pending=null;composing=false;server=null;desired=null;mode=TvImeMode.PRIVATE
-        if(count>=0)fieldCounter=count
+        if(count>=0) {
+            fieldCounter=count
+            if(count!=0 || show)fieldCounterObserved=true
+        }
         safeSelection=if(start in 0..4096 && end in 0..4096)start to end else null
         revision++
         return show
@@ -173,11 +228,16 @@ internal class AndroidImeSession {
         if(dismissed && !show)return false
         if(show)dismissed=false
         val count=status.num(1)
-        if(!show && active && count>=0 && count<fieldCounter)return false
-        if(show && active && count>=0 && count<fieldCounter) {
+        if(!show && active && fieldCounterObserved && count>=0 && count<fieldCounter)return false
+        if(show && active && fieldCounterObserved && count>=0 && count<fieldCounter) {
             // A late show request is not proof that the TV switched to a lower-revision field.
             generation=epochs.incrementAndGet();localRevision=0;pending=null;composing=false;mode=TvImeMode.CONFLICT;revision++
             return true
+        }
+        if(show && status.isNotEmpty() && count>=0)fieldCounterAuthoritative=true
+        if(count>=0) {
+            if(show || count!=0 || !fieldCounterObserved)fieldCounter=count
+            if(show || count!=0)fieldCounterObserved=true
         }
         val start=status.num(3);val end=status.num(4)
         val label=status.firstOrNull { it.number==6 }?.bytes?.toString(Charsets.UTF_8).orEmpty().lowercase()

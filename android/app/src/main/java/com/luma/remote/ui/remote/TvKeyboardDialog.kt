@@ -29,6 +29,8 @@ import com.luma.remote.R
 import com.luma.remote.RemoteViewModel
 import com.luma.remote.protocol.*
 import com.luma.remote.ui.*
+import androidx.compose.material.icons.outlined.Backspace
+import com.luma.remote.ui.remote.controls.RepeatingKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -44,7 +46,7 @@ import kotlinx.coroutines.launch
             ?.let { TextFieldValue(it.text,TextRange(it.start,it.end)) } ?: TextFieldValue()) }
     var localRevision by remember(ime.session) { mutableLongStateOf(0) }
     var editorBasis by remember(ime.session) { mutableLongStateOf(ime.externalVersion) }
-    var privateInput by remember(ime.session) { mutableStateOf(!live) }
+    var privateInput by remember(ime.session) { mutableStateOf(false) }
     val effectivePrivate=privateInput || ime.mode==TvImeMode.PRIVATE
     val focus=remember(ime.session,editorBasis) { FocusRequester() }
     val scope=rememberCoroutineScope()
@@ -53,7 +55,6 @@ import kotlinx.coroutines.launch
     var feedback by remember(ime.session) { mutableStateOf<String?>(null) }
     var hadField by remember { mutableStateOf(ime.active) }
     val close={vm.closeKeyboard(ime.session);onDismiss()}
-    LaunchedEffect(live) {if(!live)privateInput=true}
     DisposableEffect(ime.session) { val session=ime.session;onDispose {vm.closeKeyboard(session)} }
     LaunchedEffect(ime.revision,ime.session) {
         if(hadField && !ime.active) { onDismiss();return@LaunchedEffect }
@@ -68,14 +69,20 @@ import kotlinx.coroutines.launch
     }
     Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false,securePolicy=SecureFlagPolicy.SecureOn)) {
         val keyboard=LocalSoftwareKeyboardController.current
-        fun sendManual() {
+        fun sendManual(submit:Boolean=false) {
             if(value.text.isEmpty() || value.text.length>1000 || sending)return
             val submitted=value.text;val session=ime.session
             sending=true;feedback=null
             scope.launch {
                 try {
-                    feedback=if(vm.text(submitted,session))strings.getString(R.string.ui_sent_to_tv_use_its_ok_or_search_action_to_submit)
-                        else strings.getString(R.string.ui_could_not_send_text_check_the_connection_and_select_a_tv_text_fie)
+                    if(!vm.text(submitted,session)) {
+                        feedback=strings.getString(R.string.ui_could_not_send_text_check_the_connection_and_select_a_tv_text_fie)
+                    } else if(submit && !vm.keyboardManualEnter(session)) {
+                        feedback=strings.getString(R.string.ui_ime_manual_enter_failed)
+                    } else {
+                        feedback=if(submit) strings.getString(R.string.ui_ime_manual_submitted)
+                            else strings.getString(R.string.ui_sent_to_tv_use_its_ok_or_search_action_to_submit)
+                    }
                 } finally {sending=false}
             }
         }
@@ -131,8 +138,8 @@ import kotlinx.coroutines.launch
                     },modifier=Modifier.fillMaxWidth().focusRequester(focus),label={Text(strings.getString(R.string.ui_text))},singleLine=true,
                         visualTransformation=if(!live && effectivePrivate)PasswordVisualTransformation() else VisualTransformation.None,
                         keyboardOptions=KeyboardOptions(autoCorrectEnabled=live || !effectivePrivate,keyboardType=if(!live && effectivePrivate)KeyboardType.Password else KeyboardType.Text,imeAction=if(live)ImeAction.Go else ImeAction.Send),
-                        keyboardActions=KeyboardActions(onGo={enter()},onSend={if(live)enter() else sendManual()}),
-                        trailingIcon=if(!live){{IconButton(onClick=::sendManual,enabled=value.text.isNotEmpty() && value.text.length<=1000 && !sending && state.phase==Phase.READY) {Icon(Icons.Outlined.Send,strings.getString(R.string.ui_send_text_to_tv))}}} else null)
+                        keyboardActions=KeyboardActions(onGo={enter()},onSend={if(live)enter() else sendManual(submit=selected?.platform==Platform.ANDROID_TV)}),
+                        trailingIcon=if(!live){{IconButton(onClick={sendManual()},enabled=value.text.isNotEmpty() && value.text.length<=1000 && !sending && state.phase==Phase.READY) {Icon(Icons.Outlined.Send,strings.getString(R.string.ui_send_text_to_tv))}}} else null)
                     }
                     if(sending || ime.pending)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(feedback!=null)Text(feedback!!,fontSize=12.sp)
@@ -146,7 +153,14 @@ import kotlinx.coroutines.launch
                             value=TextFieldValue();feedback=null
                             if(live) {val revision=++localRevision;val session=ime.session;val basis=editorBasis;scope.launch {vm.keyboardEdit(session,TvImeValue(""),false,revision,basis)}}
                         },enabled=value.text.isNotEmpty() && !sending) {Text(strings.getString(R.string.ui_clear_text))}
+                        if(!live && Command.DELETE in state.capabilities.commands) {
+                            RepeatingKey(vm,Command.DELETE,Modifier.size(44.dp),shape=RoundedCornerShape(12.dp)) {
+                                Icon(Icons.Outlined.Backspace,null)
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
                         if(selected?.platform==Platform.ANDROID_TV && live)TextButton(onClick=::enter,enabled=!entering && state.phase==Phase.READY) {Text(strings.getString(R.string.ui_ime_enter))}
+                        else if(selected?.platform==Platform.ANDROID_TV && !live)TextButton(onClick={sendManual(submit=true)},enabled=value.text.isNotEmpty() && !sending && state.phase==Phase.READY) {Text(strings.getString(R.string.ui_ime_enter))}
                     }
                 }
             }

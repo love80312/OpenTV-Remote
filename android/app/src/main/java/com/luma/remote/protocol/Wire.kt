@@ -25,7 +25,18 @@ object Wire {
         }
         throw IllegalArgumentException("Invalid varint")
     }
-    fun int(n: Int, value: Int) = varint((n*8).toLong()) + varint(value.toLong())
+    /** Protobuf int32 negative values are sign-extended to 64-bit and encoded in ten bytes. */
+    private fun signedInt32(value: Int): ByteArray {
+        var n = value.toLong()
+        val out = ByteArrayOutputStream()
+        while ((n and -128L) != 0L) {
+            out.write(((n and 127L) or 128L).toInt())
+            n = n ushr 7
+        }
+        out.write(n.toInt())
+        return out.toByteArray()
+    }
+    fun int(n: Int, value: Int) = varint((n*8).toLong()) + signedInt32(value)
     fun bytes(n: Int, value: ByteArray) = varint((n*8+2).toLong()) + varint(value.size.toLong()) + value
     fun string(n: Int, value: String) = bytes(n, value.toByteArray(Charsets.UTF_8))
     fun message(vararg fields: ByteArray) = fields.fold(byteArrayOf()) { a,b -> a+b }

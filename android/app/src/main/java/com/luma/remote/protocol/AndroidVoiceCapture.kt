@@ -21,8 +21,9 @@ internal class AndroidVoiceCapture {
             throw SecurityException("RECORD_AUDIO permission is not granted.")
         }
 
-        val sampleRate = 8_000
-        val packetSize = 8 * 1024 // Remote v2 receivers require at least 8 KiB per sample packet.
+        val sampleRate = AndroidTvProtocol.VOICE_SAMPLE_RATE
+        // 100 ms of mono 16-bit PCM at 8 kHz. The TV accepts any even payload up to 20 KiB.
+        val packetSize = AndroidTvProtocol.VOICE_CHUNK_BYTES
         val minBuffer = AudioRecord.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
@@ -108,8 +109,11 @@ internal class AndroidVoiceCapture {
             throw error
         } finally {
             val activeRecorder = recorder
-            val tail = if (activeRecorder != null && flushTail && packetFilled > 0) {
-                ByteArray(packetSize).also { packet.copyInto(it, 0, 0, packetFilled) }
+            // Do not zero-pad a partial sample packet. A raw PCM payload may be any positive
+            // even byte count; discard only a possible incomplete final 16-bit sample.
+            val tailSize = packetFilled and -2
+            val tail = if (activeRecorder != null && flushTail && tailSize > 0) {
+                packet.copyOf(tailSize)
             } else null
 
             // The release operation is deliberately completed before the best-effort tail

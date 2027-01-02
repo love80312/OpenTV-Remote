@@ -90,6 +90,10 @@
     <string name="ui_text">文字</string>
     <string name="ui_send_text_to_tv">傳送文字至電視</string>
     <string name="ui_clear_text">清除文字</string>
+    <string name="ui_tv_backspace">電視退格</string>
+    <string name="ui_quick_fill_anime_crazy">快速填入巴哈姆特動畫瘋</string>
+    <string name="ui_ime_manual_enter_failed">文字已傳送，但無法向電視傳送 Enter 指令。</string>
+    <string name="ui_ime_manual_submitted">文字已傳送，並已向電視送出 Enter。</string>
     <string name="ui_open_a_tv_text_field_first">請先開啟電視上的文字輸入框</string>
     <string name="ui_connect_your_tv">連線至您的電視</string>
     <string name="ui_find_a_nearby_tv_or_choose_a_saved_one">搜尋鄰近電視或選擇已儲存的裝置。</string>

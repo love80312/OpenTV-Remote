@@ -37,7 +37,15 @@ import com.luma.remote.ui.*
         val example=when(kind) { ShortcutKind.HTTPS -> "https://www.youtube.com/";ShortcutKind.DEEP_LINK -> "spotify:album:…";ShortcutKind.PACKAGE -> "org.xbmc.kodi" }
         OutlinedTextField(link,{if(it.length<=2048)link=it},label={Text(fieldLabel)},placeholder={Text(example)},singleLine=true,isError=link.isNotBlank() && !candidate.copy(name="Check").isValid(),modifier=Modifier.fillMaxWidth(),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Uri))
         if(shortcuts.any { it.url==candidate.url })Text(strings.getString(R.string.ui_this_target_is_already_saved_choose_it_from_apps),fontSize=12.sp,color=Muted)
-        if(kind==ShortcutKind.PACKAGE)Text(strings.getString(R.string.ui_experimental_requires_the_installed_tv_app_and_a_compatible_play),fontSize=12.sp,color=Muted)
+        if(kind==ShortcutKind.PACKAGE) {
+            Text(strings.getString(R.string.ui_experimental_requires_the_installed_tv_app_and_a_compatible_play),fontSize=12.sp,color=Muted)
+            OutlinedButton(onClick={
+                val preset=AppShortcut.animeCrazy
+                name=preset.name;link=preset.url;icon=preset.icon;kind=preset.kind
+            },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
+                Icon(Icons.Outlined.VideoLibrary,null);Spacer(Modifier.width(8.dp));Text(strings.getString(R.string.ui_quick_fill_anime_crazy))
+            }
+        }
         TextButton(onClick={guide=!guide},modifier=Modifier.heightIn(min=48.dp)) { Icon(Icons.Outlined.HelpOutline,null);Spacer(Modifier.width(8.dp));Text(if(guide)strings.getString(R.string.ui_hide_guide) else strings.getString(R.string.ui_how_to_set_it_up)) }
         if(guide)Column(Modifier.fillMaxWidth().background(Ink,RoundedCornerShape(16.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(strings.getString(R.string.ui_1_install_the_app_on_your_tv),fontWeight=FontWeight.SemiBold)

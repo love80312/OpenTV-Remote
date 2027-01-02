@@ -37,11 +37,15 @@ class PowerPressProtocolTest {
         val begin=Wire.parse(AndroidTvProtocol.voiceBegin(73))
         assertEquals(30,begin.single().number)
         assertEquals(73,begin.nested(30).num(1))
+        assertEquals(8_000,begin.nested(30).num(10))
+        assertEquals(16,begin.nested(30).num(11))
+        assertEquals(2,begin.nested(30).num(12))
 
-        val payload=Wire.parse(AndroidTvProtocol.voicePayload(73,ByteArray(8*1024)))
+        val pcm=ByteArray(AndroidTvProtocol.VOICE_CHUNK_BYTES)
+        val payload=Wire.parse(AndroidTvProtocol.voicePayload(pcm))
         assertEquals(31,payload.single().number)
-        assertEquals(73,payload.nested(31).num(1))
-        assertEquals(8*1024,payload.nested(31).single { it.number==2 }.bytes!!.size)
+        assertEquals(AndroidTvProtocol.VOICE_CHUNK_BYTES,payload.single().bytes!!.size)
+        assertTrue(payload.single().bytes!!.contentEquals(pcm))
 
         val end=Wire.parse(AndroidTvProtocol.voiceEnd(73))
         assertEquals(32,end.single().number)

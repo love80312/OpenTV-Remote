@@ -224,10 +224,25 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
                 val activeSession=p.startVoice()
                 session=activeSession
                 if(provider!==p || !foreground)throw CancellationException("TV connection changed")
-                AndroidVoiceCapture().record(getApplication<Application>()) { samples ->
-                    ensureActive()
-                    if(provider!==p || remote.value.phase!=Phase.READY)throw CancellationException("TV connection changed")
-                    p.sendVoiceChunk(activeSession,samples)
+                coroutineScope {
+                    // Subscribe before opening AudioRecord so a fast TV-side stop is not missed.
+                    val capture = launch(start = CoroutineStart.LAZY) {
+                        AndroidVoiceCapture().record(getApplication<Application>()) { samples ->
+                            ensureActive()
+                            if(provider!==p || remote.value.phase!=Phase.READY)throw CancellationException("TV connection changed")
+                            p.sendVoiceChunk(activeSession,samples)
+                        }
+                    }
+                    val stopWhenTvEnds = launch(start = CoroutineStart.UNDISPATCHED) {
+                        p.voiceEnded.first { endedSession -> endedSession == activeSession }
+                        capture.cancel(CancellationException("The TV ended voice input."))
+                    }
+                    try {
+                        capture.start()
+                        capture.join()
+                    } finally {
+                        stopWhenTvEnds.cancel()
+                    }
                 }
             } catch(e:TimeoutCancellationException) {
                 notice.value=strings.getString(R.string.status_voice_start_failed)
@@ -298,6 +313,11 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
         val p=provider ?: return false
         if(!foreground || remote.value.phase!=Phase.READY)return false
         return try {p.keyboardEnter(session,revision)} catch(e:CancellationException) {throw e} catch(_:Exception) {false}
+    }
+    suspend fun keyboardManualEnter(session:Long):Boolean {
+        val p=provider ?: return false
+        if(!foreground || remote.value.phase!=Phase.READY || selected.value?.platform!=Platform.ANDROID_TV || remote.value.ime.session!=session)return false
+        return try {if(provider!==p)return false;p.keyboardManualEnter(session)} catch(e:CancellationException) {throw e} catch(_:Exception) {false}
     }
     fun closeKeyboard(session:Long) {provider?.cancelKeyboard(session)}
     fun move(dx:Float,dy:Float) {

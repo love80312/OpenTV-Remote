@@ -33,6 +33,7 @@ interface RemoteProvider {
     suspend fun keyboardEdit(session:Long,value:TvImeValue,composing:Boolean,revision:Long,baseVersion:Long):Boolean = false
     suspend fun keyboardManual(session:Long,value:String):Boolean = false
     suspend fun keyboardEnter(session:Long,revision:Long):Boolean = false
+    suspend fun keyboardManualEnter(session:Long):Boolean = false
     fun cancelKeyboard(session:Long) {}
     suspend fun move(dx: Float, dy: Float) { error("Pointer is unavailable") }
     suspend fun click() { command(Command.OK) }
@@ -63,6 +64,8 @@ data class AppShortcut(val name:String,val url:String,val icon:ShortcutIcon=Shor
     fun launchUri():String { require(isValid());return if(kind==ShortcutKind.PACKAGE)"market://launch?id=$url" else url }
     companion object {
         val defaults=listOf(AppShortcut("YouTube","https://www.youtube.com/"),AppShortcut("Netflix","https://www.netflix.com/"))
+        // Official Google Play listing package ID; availability on Android TV still depends on the TV build.
+        val animeCrazy=AppShortcut("動畫瘋","tw.com.gamer.android.animad",ShortcutIcon.VIDEO,ShortcutKind.PACKAGE)
     }
 }
 
@@ -77,12 +80,30 @@ object AndroidTvProtocol {
         return Capabilities(commands,text=features and 4 != 0,apps=features and 512 != 0,voice=features and 8 != 0)
     }
     fun voiceSearch():ByteArray=Wire.bytes(10,Wire.message(Wire.int(1,84),Wire.int(2,KeyDirection.SHORT.wire)))
-    fun voiceBegin(session:Long):ByteArray=Wire.bytes(30,Wire.int(1,session.toInt()))
-    fun voicePayload(session:Long,samples:ByteArray):ByteArray {
-        require(samples.size in (8*1024)..(20*1024)) { "Voice packets must contain 8–20 KiB of PCM samples." }
-        return Wire.bytes(31,Wire.message(Wire.int(1,session.toInt()),Wire.bytes(2,samples)))
+    const val VOICE_SAMPLE_RATE = 8_000
+    const val VOICE_CHUNK_MS = 100
+    const val VOICE_CHUNK_BYTES = VOICE_SAMPLE_RATE * 2 * VOICE_CHUNK_MS / 1_000
+    const val VOICE_MAX_PAYLOAD_BYTES = 20 * 1024
+    fun voiceBegin(session:Long):ByteArray {
+        require(session in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
+        return Wire.bytes(30,Wire.message(
+            Wire.int(1,session.toInt()),
+            Wire.int(10,VOICE_SAMPLE_RATE),
+            Wire.int(11,16), // AudioFormat.CHANNEL_IN_MONO
+            Wire.int(12,2)   // AudioFormat.ENCODING_PCM_16BIT
+        ))
     }
-    fun voiceEnd(session:Long):ByteArray=Wire.bytes(32,Wire.int(1,session.toInt()))
+    /** Field 31 is raw PCM bytes, not a nested message carrying a session ID. */
+    fun voicePayload(samples:ByteArray):ByteArray {
+        require(samples.size in 2..VOICE_MAX_PAYLOAD_BYTES && samples.size % 2 == 0) {
+            "Voice payloads must contain an even number of PCM bytes (2–20 KiB)."
+        }
+        return Wire.bytes(31,samples)
+    }
+    fun voiceEnd(session:Long):ByteArray {
+        require(session in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
+        return Wire.bytes(32,Wire.int(1,session.toInt()))
+    }
     fun keyboardRequest(message:List<Wire.Field>,id:Long):TvKeyboardRequest? {
         val show=message.firstOrNull { it.number==22 }?.bytes ?: return null
         val field=Wire.parse(show).firstOrNull { it.number==2 }?.bytes ?: return null
@@ -96,6 +117,8 @@ object AndroidTvProtocol {
         val edit=Wire.message(Wire.int(1,1),Wire.bytes(2,obj))
         return Wire.bytes(21,Wire.message(Wire.int(1,imeCounter),Wire.int(2,fieldCounter),Wire.bytes(3,edit)))
     }
-    fun key(command:Command,direction:KeyDirection=KeyDirection.SHORT)=Wire.bytes(10,Wire.message(Wire.int(1,command.androidKey),Wire.int(2,direction.wire)))
+    fun key(command:Command,direction:KeyDirection=KeyDirection.SHORT)=keyCode(command.androidKey,direction)
+    fun keyCode(keyCode:Int,direction:KeyDirection=KeyDirection.SHORT)=Wire.bytes(10,Wire.message(Wire.int(1,keyCode),Wire.int(2,direction.wire)))
+    fun enterKey()=keyCode(66)
     fun app(shortcut:AppShortcut):ByteArray { require(shortcut.isValid()); return Wire.bytes(90,Wire.string(1,shortcut.launchUri())) }
 }

@@ -90,6 +90,10 @@
     <string name="ui_text">Text</string>
     <string name="ui_send_text_to_tv">Send text to TV</string>
     <string name="ui_clear_text">Clear text</string>
+    <string name="ui_tv_backspace">TV backspace</string>
+    <string name="ui_quick_fill_anime_crazy">Fill in Bahamut Anime Crazy</string>
+    <string name="ui_ime_manual_enter_failed">Text was sent, but Enter could not be sent to the TV.</string>
+    <string name="ui_ime_manual_submitted">Text sent and Enter pressed on the TV.</string>
     <string name="ui_open_a_tv_text_field_first">Open a TV text field first</string>
     <string name="ui_connect_your_tv">Connect your TV</string>
     <string name="ui_find_a_nearby_tv_or_choose_a_saved_one">Find a nearby TV or choose a saved one.</string>

@@ -10,6 +10,17 @@ class AdvancedShortcutTest {
         assertEquals(app.launchUri(),String(Wire.parse(AndroidTvProtocol.app(app)).nested(90).first { it.number==1 }.bytes!!))
         listOf("org.xbmc.kodi&other=1","org.xbmc.kodi#Intent;end","org..kodi","kodi","../org.kodi","org.1invalid","org.kodi\n").forEach { assertFalse(it,app.copy(url=it).isValid()) }
     }
+
+    @Test fun animeCrazyPackagePresetIsValidAndUsesAndroidTvPackageLaunchRoute() {
+        val app=AppShortcut.animeCrazy
+        assertEquals("動畫瘋",app.name)
+        assertEquals("tw.com.gamer.android.animad",app.url)
+        assertEquals(ShortcutKind.PACKAGE,app.kind)
+        assertTrue(app.isValid())
+        assertEquals("market://launch?id=tw.com.gamer.android.animad",app.launchUri())
+        assertEquals(app.launchUri(),String(Wire.parse(AndroidTvProtocol.app(app)).nested(90).first { it.number==1 }.bytes!!))
+    }
+
     @Test fun acceptsPublisherDeepLinksButNeverRawIntentsFilesOrScripts() {
         val app=AppShortcut("Album","spotify:album:12345",kind=ShortcutKind.DEEP_LINK)
         assertTrue(app.isValid());assertEquals(app.url,app.launchUri())

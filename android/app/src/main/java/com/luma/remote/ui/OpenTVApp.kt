@@ -25,8 +25,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -103,7 +101,30 @@ import com.luma.remote.protocol.*
     val selected by vm.selected.collectAsStateWithLifecycle()
     var code by rememberSaveable(selected?.id) { mutableStateOf("") }; val busy by vm.pairingBusy.collectAsStateWithLifecycle()
     Column(verticalArrangement=Arrangement.spacedBy(16.dp)) { Text(strings.getString(R.string.ui_pair_your_tv),fontSize=24.sp,fontWeight=FontWeight.Medium); Text(strings.getString(R.string.ui_enter_the_code_shown_on_your_tv),color=Muted)
-        OutlinedTextField(code,{if(it.length<=6)code=it.uppercase().filter { c -> c in "0123456789ABCDEF" }},label={Text(strings.getString(R.string.ui_tv_pairing_code))},supportingText={Text(strings.getString(R.string.ui_6_characters_0_9_and_a_f))},singleLine=true,keyboardOptions=KeyboardOptions(capitalization=KeyboardCapitalization.Characters,keyboardType=androidx.compose.ui.text.input.KeyboardType.Ascii),modifier=Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value=code,onValueChange={},readOnly=true,
+            label={Text(strings.getString(R.string.ui_tv_pairing_code))},
+            supportingText={Text(strings.getString(R.string.ui_6_characters_0_9_and_a_f))},
+            singleLine=true,modifier=Modifier.fillMaxWidth()
+        )
+        Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            ("0123456789ABCDEF".chunked(4)).forEach { row ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    row.forEach { digit ->
+                        FilledTonalButton(
+                            onClick={if(code.length<6)code+=digit},
+                            enabled=code.length<6 && !busy,
+                            modifier=Modifier.weight(1f).heightIn(min=48.dp),
+                            contentPadding=PaddingValues(0.dp)
+                        ) { Text(digit.toString(),fontSize=18.sp,fontWeight=FontWeight.SemiBold) }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick={code=""},enabled=code.isNotEmpty() && !busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)) { Text(strings.getString(R.string.ui_clear_text)) }
+                OutlinedButton(onClick={if(code.isNotEmpty())code=code.dropLast(1)},enabled=code.isNotEmpty() && !busy,modifier=Modifier.weight(1f).heightIn(min=48.dp)) { Text(strings.getString(R.string.ui_tv_backspace)) }
+            }
+        }
         Button(onClick={vm.pair(code)},enabled=code.length==6 && !busy,modifier=Modifier.fillMaxWidth().heightIn(min=56.dp)) { Text(if(busy) strings.getString(R.string.ui_pairing) else strings.getString(R.string.ui_pair_securely)) }
     }
 }

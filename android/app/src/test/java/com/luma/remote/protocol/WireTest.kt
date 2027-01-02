@@ -24,6 +24,35 @@ class WireTest {
         assertEquals(-1,Wire.parse(Wire.varint(24)+signed).num(3))
         assertThrows(IllegalArgumentException::class.java) { Wire.readVarint(ByteArrayInputStream(ByteArray(10) { if(it==9)2 else 0xff.toByte() })) }
     }
+
+    @Test fun negativeInt32UsesCanonicalTenByteSignExtendedVarint() {
+        val minusOne=byteArrayOf(0x08,0xff.toByte(),0xff.toByte(),0xff.toByte(),0xff.toByte(),0xff.toByte(),0xff.toByte(),0xff.toByte(),0xff.toByte(),0xff.toByte(),0x01)
+        assertArrayEquals(minusOne,Wire.int(1,-1))
+        assertEquals(-1,Wire.parse(minusOne).num(1))
+        assertEquals(-2,Wire.parse(Wire.int(1,-2)).num(1))
+        assertEquals(Int.MIN_VALUE,Wire.parse(Wire.int(1,Int.MIN_VALUE)).num(1))
+        assertEquals(Int.MAX_VALUE,Wire.parse(Wire.int(1,Int.MAX_VALUE)).num(1))
+        assertThrows(IllegalArgumentException::class.java) { Wire.varint(-1) }
+    }
+    @Test fun voiceBeginCarriesPcmConfigurationAndPayloadIsUnwrappedPcm() {
+        val begin=Wire.parse(AndroidTvProtocol.voiceBegin(123)).nested(30)
+        assertEquals(123,begin.num(1));assertEquals(8_000,begin.num(10));assertEquals(16,begin.num(11));assertEquals(2,begin.num(12))
+        val pcm=byteArrayOf(1,2,3,4,5,6)
+        val payload=Wire.parse(AndroidTvProtocol.voicePayload(pcm)).single()
+        assertEquals(31,payload.number);assertArrayEquals(pcm,payload.bytes)
+        assertThrows(IllegalArgumentException::class.java) { AndroidTvProtocol.voicePayload(byteArrayOf()) }
+        assertThrows(IllegalArgumentException::class.java) { AndroidTvProtocol.voicePayload(byteArrayOf(1)) }
+        assertThrows(IllegalArgumentException::class.java) { AndroidTvProtocol.voicePayload(ByteArray(AndroidTvProtocol.VOICE_MAX_PAYLOAD_BYTES+2)) }
+    }
+
+    @Test fun manualEnterUsesAndroidKeyCodeAndVoiceEndSupportsSignedSessionIds() {
+        val enter=Wire.parse(AndroidTvProtocol.enterKey()).nested(10)
+        assertEquals(66,enter.num(1))
+        assertEquals(KeyDirection.SHORT.wire,enter.num(2))
+        val negativeEnd=Wire.parse(AndroidTvProtocol.voiceEnd(-1)).nested(32)
+        assertEquals(-1,negativeEnd.num(1))
+    }
+
     @Test fun heldNavigationHasExplicitDownAndUp() {
         assertEquals(1,Wire.parse(AndroidTvProtocol.key(Command.RIGHT,KeyDirection.DOWN)).nested(10).num(2))
         assertEquals(2,Wire.parse(AndroidTvProtocol.key(Command.RIGHT,KeyDirection.UP)).nested(10).num(2))

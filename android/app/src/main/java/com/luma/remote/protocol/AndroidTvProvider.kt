@@ -15,6 +15,8 @@ import javax.net.ssl.*
 
 class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
     override val state = MutableStateFlow(RemoteState())
+    /** Last session ID ended by the TV; StateFlow prevents a fast end event from being lost. */
+    val voiceEnded = MutableStateFlow<Long?>(null)
 
     @Volatile private var socket: SSLSocket? = null
     @Volatile private var pairingSocket: SSLSocket? = null
@@ -366,6 +368,27 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
                                         }
                                     }
                                 }
+                                msg.any { it.number == 31 } -> {
+                                    // The TV signals that it stopped listening by placing a serialized
+                                    // RemoteVoiceEnd(session_id) in the raw-payload field.
+                                    val payload = msg.firstOrNull { it.number == 31 }?.bytes
+                                    val endedSession = payload?.let { raw ->
+                                        runCatching { Wire.parse(raw).num(1).toLong() }.getOrNull()
+                                    }
+                                    if (endedSession != null) {
+                                        connectionFence.runIfCurrent(generation) {
+                                            if (socket === candidate) {
+                                                val ended = synchronized(voiceLock) {
+                                                    if (voiceSession == endedSession) {
+                                                        voiceSession = null
+                                                        true
+                                                    } else false
+                                                }
+                                                if (ended) voiceEnded.value = endedSession
+                                            }
+                                        }
+                                    }
+                                }
                                 msg.any { it.number == 40 } -> {
                                     connectionFence.runIfCurrent(generation) {
                                         if (socket === candidate) {
@@ -483,13 +506,27 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
                 voiceStart === pending && socket === target && state.value.phase == Phase.READY
             }
             if (!canBegin) throw CancellationException("TV connection changed")
-            sendForConnection(generation, target, AndroidTvProtocol.voiceBegin(session))
-            if (!connectionFence.isCurrent(generation)) throw CancellationException("TV connection changed")
-            synchronized(voiceLock) {
-                if (voiceStart !== pending || socket !== target) {
-                    throw CancellationException("TV connection changed")
+            val published = connectionFence.runIfCurrent(generation) {
+                synchronized(voiceLock) {
+                    if (voiceStart !== pending || socket !== target) {
+                        false
+                    } else {
+                        // Publish the session before writing Begin so an immediate TV-side End cannot
+                        // race ahead and be discarded by the reader. Keep lock order consistent with
+                        // disconnect: connection fence first, then voice lock.
+                        voiceEnded.value = null
+                        voiceSession = session
+                        true
+                    }
                 }
-                voiceSession = session
+            } == true
+            if (!published) throw CancellationException("TV connection changed")
+            try {
+                sendForConnection(generation, target, AndroidTvProtocol.voiceBegin(session))
+                if (!connectionFence.isCurrent(generation)) throw CancellationException("TV connection changed")
+            } catch (error: Throwable) {
+                synchronized(voiceLock) { if (voiceSession == session) voiceSession = null }
+                throw error
             }
             session
         } finally {
@@ -515,7 +552,8 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
                     if (!connectionFence.isCurrent(generation) || socket !== target) {
                         throw CancellationException("TV connection changed")
                     }
-                    Wire.write(target.outputStream, AndroidTvProtocol.voicePayload(session, samples))
+                    check(samples.isNotEmpty() && samples.size % 2 == 0) { "PCM audio must contain complete 16-bit samples." }
+                    Wire.write(target.outputStream, AndroidTvProtocol.voicePayload(samples))
                 }
                 completed.complete(Unit)
             } catch (error: Throwable) {
@@ -713,6 +751,23 @@ class AndroidTvProvider(private val vault: Vault) : RemoteProvider {
             if (!allowed) return@synchronized false
             val active = socket ?: return@synchronized false
             Wire.write(active.outputStream, Wire.bytes(10, Wire.message(Wire.int(1, 66), Wire.int(2, KeyDirection.SHORT.wire))))
+            true
+        }
+    }
+
+    override suspend fun keyboardManualEnter(session: Long): Boolean = withContext(Dispatchers.IO) {
+        val connection = imeConnection
+        if (state.value.phase != Phase.READY || state.value.ime.session != session || features and 2 == 0) {
+            return@withContext false
+        }
+        synchronized(sendLock) {
+            val allowed = synchronized(imeLock) {
+                imeFence.allows(connection, session) && state.value.phase == Phase.READY &&
+                    state.value.ime.session == session && ime.snapshot.mode != TvImeMode.LIVE
+            }
+            if (!allowed) return@synchronized false
+            val active = socket ?: return@synchronized false
+            Wire.write(active.outputStream, AndroidTvProtocol.enterKey())
             true
         }
     }

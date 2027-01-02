@@ -21,6 +21,13 @@ class AndroidImeSessionTest {
     private fun show(text:String,start:Int=text.length,end:Int=start,counter:Int=42,label:String="Search")=Wire.parse(Wire.bytes(22,Wire.bytes(2,status(text,start,end,counter,label))))
     private fun update(text:String,start:Int=text.length,end:Int=start,counter:Int=43)=Wire.parse(Wire.bytes(20,Wire.bytes(2,status(text,start,end,counter))))
     private fun batch(ime:Int=7,counter:Int=42)=Wire.parse(Wire.bytes(21,Wire.message(Wire.int(1,ime),Wire.int(2,counter))))
+    private fun keyInject(ime:Int,field:Int,text:String,appCounterPresent:Boolean=true):List<Wire.Field> {
+        val appInfo=Wire.message(
+            *(listOfNotNull(if(appCounterPresent) Wire.int(1,ime) else null,Wire.int(2,3),Wire.string(12,"com.example.editor"),Wire.int(13,4))).toTypedArray()
+        )
+        val message=Wire.message(Wire.bytes(1,appInfo),Wire.bytes(2,status(text,counter=field)))
+        return Wire.parse(Wire.bytes(20,message))
+    }
     private fun ready(text:String="",start:Int=text.length,end:Int=start):AndroidImeSession=AndroidImeSession().apply {receive(batch());receive(show(text,start,end))}
     @Test fun rangeReplacementWireUsesUtf16InsteadOfChunkLengthMinusOne() {
         val s=ready("A😀BC",3,4);val session=s.snapshot.session
@@ -189,7 +196,7 @@ class AndroidImeSessionTest {
         assertEquals("abcd",s.snapshot.value!!.text);assertEquals(TvImeMode.CONFLICT,s.snapshot.mode);assertNull(s.nextEdit())
     }
     @Test fun lateAcknowledgmentCannotRestoreRetiredAppContext() {
-        fun context(id:Int,text:String,count:Int)=Wire.parse(Wire.bytes(20,Wire.message(Wire.bytes(1,Wire.message(Wire.int(1,id),Wire.string(12,"same.app"))),Wire.bytes(2,status(text,counter=count)))))
+        fun context(id:Int,text:String,count:Int)=Wire.parse(Wire.bytes(20,Wire.message(Wire.bytes(1,Wire.message(Wire.int(1,7),Wire.int(13,id),Wire.string(12,"same.app"))),Wire.bytes(2,status(text,counter=count)))))
         val s=AndroidImeSession();s.receive(batch());s.receive(context(7,"old",42));val old=s.snapshot.session
         s.local(old,TvImeValue("old edit"),false);s.nextEdit()
         s.receive(context(8,"new",100));val current=s.snapshot.session
@@ -198,12 +205,12 @@ class AndroidImeSessionTest {
         s.receive(show("old edit",counter=43));assertEquals("new",s.snapshot.value!!.text);assertEquals(TvImeMode.CONFLICT,s.snapshot.mode)
     }
     @Test fun oldImeCounterCannotRestoreRetiredInputConnection() {
-        val s=ready("old");s.receive(batch(8,100));s.receive(show("new",counter=100));val current=s.snapshot.session
+        val s=ready("old");s.receive(keyInject(8,100,"new"));val current=s.snapshot.session
         s.receive(batch(7,43));assertEquals(current,s.snapshot.session);assertEquals("new",s.snapshot.value!!.text)
         s.local(current,TvImeValue("newer"),false);assertEquals(8,s.nextEdit()!!.imeCounter)
     }
     @Test fun ignoredRetiredContextDoesNotPoisonNextVerifiedFreshField() {
-        fun context(id:Int,text:String,count:Int)=Wire.parse(Wire.bytes(20,Wire.message(Wire.bytes(1,Wire.message(Wire.int(1,id),Wire.string(12,"same.app"))),Wire.bytes(2,status(text,counter=count)))))
+        fun context(id:Int,text:String,count:Int)=Wire.parse(Wire.bytes(20,Wire.message(Wire.bytes(1,Wire.message(Wire.int(1,100),Wire.int(13,id),Wire.string(12,"same.app"))),Wire.bytes(2,status(text,counter=count)))))
         val s=AndroidImeSession();s.receive(batch(100,1000));s.receive(context(100,"old",1000))
         s.receive(context(101,"new",2000));s.receive(show("new",counter=2000))
         s.receive(context(100,"old late echo",1001));assertEquals("new",s.snapshot.value!!.text)
@@ -224,6 +231,53 @@ class AndroidImeSessionTest {
         assertNull(s.snapshot.value);assertEquals(TvImeMode.PRIVATE,s.snapshot.mode)
         val empty=ready();assertEquals("",empty.snapshot.value!!.text);assertEquals(TvImeMode.LIVE,empty.snapshot.mode)
     }
+
+    @Test fun keyInjectUsesAuthoritativeAppAndFieldCounters() {
+        val s=AndroidImeSession()
+        s.receive(batch(7,40));s.receive(keyInject(7,41,"hello"))
+        val session=s.snapshot.session
+        assertTrue(s.local(session,TvImeValue("hello!"),false))
+        val edit=s.nextEdit()!!
+        assertEquals(7,edit.imeCounter)
+        assertEquals(41,edit.fieldCounter)
+    }
+    @Test fun keyInjectImeCounterChangeRetiresOldConnectionAndResetsFieldCounter() {
+        val s=AndroidImeSession()
+        s.receive(batch(7,90));s.receive(keyInject(7,91,"old"))
+        val old=s.snapshot.session
+        s.receive(keyInject(8,4,"new"))
+        val fresh=s.snapshot.session
+        assertNotEquals(old,fresh)
+        assertEquals("new",s.snapshot.value!!.text)
+        assertEquals(TvImeMode.LIVE,s.snapshot.mode)
+        assertTrue(s.local(fresh,TvImeValue("new!"),false))
+        val edit=s.nextEdit()!!
+        assertEquals(8,edit.imeCounter)
+        assertEquals(4,edit.fieldCounter)
+        s.receive(batch(7,92))
+        assertEquals(fresh,s.snapshot.session)
+        assertEquals("new!",s.snapshot.value!!.text)
+    }
+    @Test fun knownKeyInjectCountersAreNotRegressedByLaterZeroBatch() {
+        val s=AndroidImeSession()
+        s.receive(keyInject(9,55,"hello"))
+        s.receive(batch(0,0))
+        assertTrue(s.local(s.snapshot.session,TvImeValue("hello!"),false))
+        val edit=s.nextEdit()!!
+        assertEquals(9,edit.imeCounter)
+        assertEquals(55,edit.fieldCounter)
+    }
+
+    @Test fun unrelatedBatchCannotReplaceKnownKeyInjectCounters() {
+        val s=AndroidImeSession()
+        s.receive(keyInject(9,55,"hello"))
+        s.receive(batch(99,999))
+        assertTrue(s.local(s.snapshot.session,TvImeValue("hello!"),false))
+        val edit=s.nextEdit()!!
+        assertEquals(9,edit.imeCounter)
+        assertEquals(55,edit.fieldCounter)
+    }
+
     @Test fun zeroBatchDoesNotRegressOrCloseKnownField() {
         val s=ready();s.receive(batch(0,0));assertTrue(s.snapshot.active)
         s.local(s.snapshot.session,TvImeValue("a"),false);val e=s.nextEdit()!!
@@ -281,7 +335,7 @@ class AndroidImeSessionTest {
         s.receive(update("plain",5,counter=43));assertNull(s.snapshot.value);assertEquals(TvImeMode.PRIVATE,s.snapshot.mode)
     }
     @Test fun onlyObservedNewEditorContextClearsStickyPrivacy() {
-        fun context(id:Int,text:String,count:Int,label:String)=Wire.parse(Wire.bytes(20,Wire.message(Wire.bytes(1,Wire.message(Wire.int(1,id),Wire.string(12,"same.app"))),Wire.bytes(2,status(text,counter=count,label=label)))))
+        fun context(id:Int,text:String,count:Int,label:String)=Wire.parse(Wire.bytes(20,Wire.message(Wire.bytes(1,Wire.message(Wire.int(1,7),Wire.int(13,id),Wire.string(12,"same.app"))),Wire.bytes(2,status(text,counter=count,label=label)))))
         val s=AndroidImeSession();s.receive(batch());s.receive(context(7,"•••",42,"Password"));assertEquals(TvImeMode.PRIVATE,s.snapshot.mode)
         s.receive(context(7,"unmasked",43,"Search"));assertNull(s.snapshot.value)
         s.receive(context(8,"new query",44,"Search"));assertEquals(TvImeMode.LIVE,s.snapshot.mode);assertEquals("new query",s.snapshot.value!!.text)
