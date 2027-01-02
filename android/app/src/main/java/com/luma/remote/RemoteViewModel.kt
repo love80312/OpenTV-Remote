@@ -72,11 +72,48 @@ class RemoteViewModel(app:Application):AndroidViewModel(app) {
     private data class Request(val owner:RemoteProvider,val command:Command?=null,val app:AppShortcut?=null,val click:Boolean=false)
     private val commands=Channel<Request>(8)
     private val cm=app.getSystemService(ConnectivityManager::class.java)
+    private val defaultNetworkFence=DefaultNetworkFence<Network>()
+    private fun handleDefaultNetworkLoss() {
+        if(!foreground || selected.value==null || selected.value?.platform==Platform.BLUETOOTH)return
+        holds.stop()
+        stopMotion()
+        stopVoice()
+        retry?.cancel()
+        connection?.cancel()
+        provider?.disconnect()
+        remote.value=RemoteState(
+            Phase.ERROR,
+            "Network changed. Waiting to reconnect…",
+            retryable=false,
+            messageRes=R.string.status_network_changed_waiting_to_reconnect
+        )
+    }
     private val network=object:ConnectivityManager.NetworkCallback() {
-        override fun onLost(network:Network) { viewModelScope.launch { if(foreground && selected.value?.platform!=Platform.BLUETOOTH && selected.value!=null) { holds.stop();stopMotion();stopVoice(); provider?.disconnect(); remote.value=RemoteState(Phase.ERROR,"Network changed. Waiting to reconnect…",messageRes=R.string.status_network_changed_waiting_to_reconnect) } } }
-        override fun onAvailable(network:Network) { viewModelScope.launch { delay(800); if(foreground && selected.value!=null && selected.value?.platform!=Platform.BLUETOOTH && remote.value.phase in setOf(Phase.ERROR,Phase.DISCONNECTED))reconnect() } }
+        override fun onLost(network:Network) {
+            val token=defaultNetworkFence.lost(network) ?: return
+            viewModelScope.launch {
+                if(defaultNetworkFence.isLost(token))handleDefaultNetworkLoss()
+            }
+        }
+        override fun onAvailable(network:Network) {
+            val update=defaultNetworkFence.available(network)
+            if(!update.isNew)return
+            viewModelScope.launch {
+                if(update.changed && defaultNetworkFence.isCurrent(network,update.generation) &&
+                    remote.value.phase !in setOf(Phase.ERROR,Phase.DISCONNECTED)
+                ) {
+                    handleDefaultNetworkLoss()
+                }
+                delay(800)
+                if(defaultNetworkFence.isCurrent(network,update.generation) && cm.activeNetwork==network &&
+                    foreground && selected.value!=null && selected.value?.platform!=Platform.BLUETOOTH &&
+                    remote.value.phase in setOf(Phase.ERROR,Phase.DISCONNECTED)
+                )reconnect()
+            }
+        }
     }
     init {
+        cm.activeNetwork?.let(defaultNetworkFence::available)
         cm.registerDefaultNetworkCallback(network)
         viewModelScope.launch { discovery.devices.collect { found -> saved.value.forEach { old -> found.firstOrNull { it.id==old.id && it.host!=old.host }?.let { fresh -> vault.save(fresh); saved.value=vault.saved(); if(selected.value?.id==fresh.id && foreground)connect(fresh) } } } }
         viewModelScope.launch {

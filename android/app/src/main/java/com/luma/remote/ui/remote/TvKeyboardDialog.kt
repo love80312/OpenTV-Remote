@@ -39,7 +39,9 @@ import kotlinx.coroutines.launch
     val state by vm.remote.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val ime=state.ime
-    val live=ime.active && ime.mode==TvImeMode.LIVE
+    // A manual draft must not silently become a live edit if the TV reports a new baseline.
+    var manualDraft by remember(ime.session) { mutableStateOf(false) }
+    val live=ime.active && ime.mode==TvImeMode.LIVE && !manualDraft
     // Text and composition are deliberately excluded from saveable state and preferences.
     var value by remember(ime.session) { mutableStateOf(
         ime.value?.takeIf {live || ime.mode==TvImeMode.CONFLICT || ime.clientRevision>0}
@@ -64,6 +66,13 @@ import kotlinx.coroutines.launch
             editorBasis=ime.externalVersion
             if(externalChange || remote.text!=value.text || remote.start!=value.selection.start || remote.end!=value.selection.end) {
                 value=TextFieldValue(remote.text,TextRange(remote.start,remote.end),if(!externalChange && remote.text==value.text)value.composition else null)
+            }
+        } else if(editorBasis!=ime.externalVersion) {
+            editorBasis=ime.externalVersion
+            // A counter reset invalidates the old TV readback. Clear it only when the user
+            // has not started a separate manual draft; conflict/private text is preserved.
+            if(ime.mode==TvImeMode.MANUAL && ime.value==null && !manualDraft) {
+                value=TextFieldValue()
             }
         }
     }
@@ -130,10 +139,11 @@ import kotlinx.coroutines.launch
                         if(next!=renderedValue && !staleDecoration && next.text.length<=(if(live)4096 else 1000)) {
                             value=next;feedback=null
                             if(live) {
+                                manualDraft=false
                                 val revision=++localRevision
                                 val session=renderedSession;val basis=renderedBasis
                                 scope.launch {vm.keyboardEdit(session,TvImeValue(next.text,next.selection.start,next.selection.end),next.composition!=null,revision,basis)}
-                            }
+                            } else manualDraft=manualDraft || next.text.isNotEmpty()
                         }
                     },modifier=Modifier.fillMaxWidth().focusRequester(focus),label={Text(strings.getString(R.string.ui_text))},singleLine=true,
                         visualTransformation=if(!live && effectivePrivate)PasswordVisualTransformation() else VisualTransformation.None,
@@ -151,6 +161,7 @@ import kotlinx.coroutines.launch
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         TextButton(onClick={
                             value=TextFieldValue();feedback=null
+                            if(!live)manualDraft=true
                             if(live) {val revision=++localRevision;val session=ime.session;val basis=editorBasis;scope.launch {vm.keyboardEdit(session,TvImeValue(""),false,revision,basis)}}
                         },enabled=value.text.isNotEmpty() && !sending) {Text(strings.getString(R.string.ui_clear_text))}
                         if(!live && Command.DELETE in state.capabilities.commands) {
