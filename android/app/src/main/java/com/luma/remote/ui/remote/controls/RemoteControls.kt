@@ -73,26 +73,11 @@ import com.luma.remote.ui.*
             }
             .onFocusChanged { if(!it.isFocused)vm.stopHold(token) }
             .focusable()
-            .pointerInput(vm,command,token) {
-                var longPressActive=false
-                detectTapGestures(
-                    onPress={
-                        try { tryAwaitRelease() }
-                        finally {
-                            if(longPressActive) {
-                                vm.stopHold(token)
-                                longPressActive=false
-                            }
-                        }
-                    },
-                    onLongPress={
-                        longPressActive=true
-                        feedback()
-                        vm.startHold(token,command)
-                    },
-                    onTap={feedback();vm.send(command)}
-                )
-            },
+            .pressHoldGesture(
+                onTap={feedback();vm.send(command)},
+                onLongPress={feedback();vm.startHold(token,command)},
+                onLongPressEnd={vm.stopHold(token)}
+            ),
         shape=shape,
         color=containerColor ?: if(prominent)Accent else Panel,
         contentColor=contentColor ?: if(prominent)Ink else MaterialTheme.colorScheme.onSurface

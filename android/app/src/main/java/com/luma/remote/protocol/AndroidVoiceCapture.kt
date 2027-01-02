@@ -8,13 +8,12 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
-/** Captures mono 8 kHz, 16-bit PCM and emits protocol-sized voice packets. */
+/** Captures mono 8 kHz, 16-bit PCM and emits complete protocol-sized voice packets. */
 internal class AndroidVoiceCapture {
     suspend fun record(context: Context, onChunk: suspend (ByteArray) -> Unit) = withContext(Dispatchers.IO) {
         // Re-check at the point of use. The permission can be revoked after the UI check.
@@ -93,8 +92,9 @@ internal class AndroidVoiceCapture {
                             packetFilled += copy
                             offset += copy
                             if (packetFilled == packet.size) {
-                                onChunk(packet.copyOf())
+                                val completePacket = packet.copyOf()
                                 packetFilled = 0
+                                onChunk(completePacket)
                             }
                         }
                     }
@@ -107,18 +107,26 @@ internal class AndroidVoiceCapture {
             flushTail = false
             throw error
         } finally {
-            recorder?.let { activeRecorder ->
-                if (activeRecorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                    runCatching { activeRecorder.stop() }
-                }
-                // Flush the final partial packet as silence-padded PCM when the user stops.
-                if (flushTail && packetFilled > 0) {
-                    val tail = ByteArray(packetSize)
-                    packet.copyInto(tail, 0, 0, packetFilled)
-                    withContext(NonCancellable) { runCatching { onChunk(tail) } }
-                }
-                activeRecorder.release()
-            }
+            val activeRecorder = recorder
+            val tail = if (activeRecorder != null && flushTail && packetFilled > 0) {
+                ByteArray(packetSize).also { packet.copyInto(it, 0, 0, packetFilled) }
+            } else null
+
+            // The release operation is deliberately completed before the best-effort tail
+            // callback. AndroidTvProvider bounds that socket write and aborts a stalled link.
+            VoiceCaptureCleanup.releaseThenFlush(
+                release = {
+                    activeRecorder?.let {
+                        if (it.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            runCatching { it.stop() }
+                        }
+                        runCatching { it.release() }
+                    }
+                },
+                tail = tail,
+                shouldFlush = activeRecorder != null && flushTail,
+                onChunk = onChunk
+            )
         }
     }
 }
